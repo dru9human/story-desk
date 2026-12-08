@@ -1,0 +1,243 @@
+/* 소설 책상 서버 (Cloudflare Worker)
+   - /api/* 만 여기서 처리하고, 나머지 화면 파일은 public/ 에서 바로 나간다.
+   - AI 키는 클라우드플레어 비밀값에만 있고, 브라우저로는 절대 나가지 않는다.
+   - 암호 문장(PASSPHRASE)이 맞아야 AI를 부르거나 이야기를 읽고 쓸 수 있다.
+   - 이야기와 잠금·호출 횟수 기록은 Durable Object(Store) 하나에 저장한다. */
+import { DurableObject } from "cloudflare:workers";
+
+const FAIL_MAX = 8; // 이만큼 틀리면
+const FAIL_WINDOW = 15 * 60e3; // (15분 안에)
+const LOCK_MS = 30 * 60e3; // 30분 잠금
+const CHAT_10MIN = 60; // AI 호출: 10분에 60번
+const CHAT_DAY = 1500; // 하루 1500번
+const BODY_MAX = 900_000; // AI에 보내는 요청 최대 글자 수
+const STORY_MAX = 3_000_000; // 이야기 하나 최대 글자 수
+const STORIES_MAX = 300; // 이야기 최대 개수
+const CHUNK = 250_000; // 저장 칸 하나에 넣는 글자 수 (한글 3바이트 → 750KB, 칸 한도 2MB 안)
+
+const NAME = { novelai: "노벨AI", gemini: "제미나이", grok: "그록" };
+const KEY = { novelai: "NOVELAI_KEY", gemini: "GEMINI_KEY", grok: "XAI_KEY" };
+const base = (env, p) =>
+  String(
+    { novelai: env.NOVELAI_BASE || "https://text.novelai.net/oa/v1", gemini: env.GEMINI_BASE || "https://generativelanguage.googleapis.com/v1beta", grok: env.XAI_BASE || "https://api.x.ai/v1" }[p],
+  ).replace(/\/+$/, "");
+
+const json = (data, status = 200, more = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...more } });
+const fail = (status, error, extra = {}) => json({ error, ...extra }, status, { "x-local": "1" });
+const clamp = (v, lo, hi, def) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : def);
+
+async function digest(s) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s))));
+}
+async function passOk(given, env) {
+  if (!env.PASSPHRASE || typeof given !== "string" || !given) return false;
+  const [a, b] = await Promise.all([digest(given), digest(env.PASSPHRASE)]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+const providers = (env) => Object.keys(KEY).filter((p) => env[KEY[p]]);
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
+    try {
+      return await api(req, env, url);
+    } catch (e) {
+      return fail(500, "서버에서 문제가 생겼어: " + (e?.message || e));
+    }
+  },
+};
+
+async function api(req, env, url) {
+  if (!env.PASSPHRASE) return fail(503, "아직 암호 문장(PASSPHRASE)이 설정되지 않았어. 클라우드플레어 설정에서 넣어 줘.", { setup: true });
+  const ip = req.headers.get("cf-connecting-ip") || "local";
+  const store = env.STORE.get(env.STORE.idFromName("main"));
+  const locked = await store.lockLeft(ip);
+  if (locked > 0) return fail(429, `암호를 너무 많이 틀려서 잠겼어. ${Math.ceil(locked / 60000)}분 뒤에 다시 해 줘.`, { locked });
+
+  const path = url.pathname,
+    method = req.method;
+
+  if (path === "/api/login") {
+    if (method !== "POST") return fail(405, "POST로만 들어올 수 있어.");
+    const body = await req.json().catch(() => ({}));
+    if (!(await passOk(body?.pass, env))) {
+      const left = await store.fail(ip);
+      return fail(401, left > 0 ? `암호 문장이 틀렸어. ${left}번 더 틀리면 30분 동안 잠겨.` : "암호를 너무 많이 틀려서 30분 동안 잠겼어.", { left });
+    }
+    await store.clearFail(ip);
+    return json({ ok: true, providers: providers(env), novelaiModel: env.NOVELAI_MODEL || "glm-4-6" });
+  }
+
+  // 그 밖의 요청은 모두 암호 문장이 있어야 한다 (한글 암호도 되게 encodeURIComponent로 받는다)
+  let given = "";
+  try {
+    given = decodeURIComponent(req.headers.get("x-pass") || "");
+  } catch {}
+  if (!(await passOk(given, env))) {
+    const left = await store.fail(ip);
+    return fail(401, "암호 문장이 바뀌었거나 틀렸어. 다시 들어와 줘.", { left, relogin: true });
+  }
+
+  const ai = path.match(/^\/api\/ai\/(novelai|gemini|grok)\/(chat|models)$/);
+  if (ai) {
+    const [, p, op] = ai;
+    const key = env[KEY[p]];
+    if (!key) return fail(400, `${NAME[p]} 키가 아직 설정되지 않았어. 클라우드플레어 설정에서 ${KEY[p]}를 넣어 줘.`);
+    if (op === "models") return passThrough(await models(p, key, env));
+    if (method !== "POST") return fail(405, "POST로만 부를 수 있어.");
+    const gate = await store.gate();
+    if (!gate.ok) return fail(429, gate.msg);
+    const raw = await req.text();
+    if (raw.length > BODY_MAX) return fail(413, "AI한테 보내는 글이 너무 길어. 배경이나 등장인물 설명을 줄여 줘.");
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return fail(400, "요청 형식이 이상해.");
+    }
+    if (!body || typeof body !== "object") return fail(400, "요청 형식이 이상해.");
+    return passThrough(await chat(p, body, key, env));
+  }
+
+  if (path === "/api/stories" && method === "GET") return json(await store.list());
+
+  if (path === "/api/story") {
+    const id = url.searchParams.get("id") || "";
+    if (!/^[a-z0-9]{6,32}$/.test(id)) return fail(400, "이야기 번호가 이상해.");
+    if (method === "GET") {
+      const text = await store.read(id);
+      if (text == null) return fail(404, "그 이야기를 찾지 못했어.");
+      return new Response(text, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (method === "PUT") {
+      const text = await req.text();
+      if (text.length > STORY_MAX) return fail(413, "이야기가 너무 길어서 저장하지 못했어. 새 이야기로 나눠 줘.");
+      let title = "";
+      try {
+        title = decodeURIComponent(req.headers.get("x-title") || "");
+      } catch {}
+      const updated = clamp(req.headers.get("x-updated"), 0, 9e15, Date.now());
+      const r = await store.write(id, title.slice(0, 120), updated, text);
+      return r.error ? fail(409, r.error) : json(r);
+    }
+    if (method === "DELETE") {
+      await store.remove(id);
+      return json({ ok: true });
+    }
+  }
+  return fail(404, "없는 주소야.");
+}
+
+/* 제공사 응답을 그대로 돌려준다. x-upstream 표시로 '암호 틀림'과 'AI 쪽 오류'를 구분한다. */
+function passThrough(res) {
+  if (res.headers.get("x-local")) return res; // 여기서 만든 오류는 그대로
+  return new Response(res.body, {
+    status: res.status,
+    headers: { "content-type": res.headers.get("content-type") || "application/json", "cache-control": "no-store", "x-upstream": "1" },
+  });
+}
+function timeout(ms) {
+  return typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined;
+}
+
+async function models(p, key, env) {
+  const b = base(env, p);
+  if (p === "gemini") return fetch(`${b}/models?pageSize=200`, { headers: { "x-goog-api-key": key }, signal: timeout(30000) });
+  const headers = { authorization: "Bearer " + key };
+  if (p === "grok") {
+    const r = await fetch(`${b}/language-models`, { headers, signal: timeout(30000) });
+    if (r.status !== 404) return r;
+  }
+  return fetch(`${b}/models`, { headers, signal: timeout(30000) });
+}
+
+async function chat(p, body, key, env) {
+  const b = base(env, p);
+  if (p === "gemini") {
+    const model = String(body.model || "");
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,80}$/.test(model)) return fail(400, "제미나이 모델 이름이 이상해.");
+    delete body.model;
+    const gc = (body.generationConfig = body.generationConfig && typeof body.generationConfig === "object" ? body.generationConfig : {});
+    gc.maxOutputTokens = clamp(gc.maxOutputTokens, 64, 16384, 8192);
+    return fetch(`${b}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(body),
+      signal: timeout(170000),
+    });
+  }
+  if (typeof body.model !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(body.model)) return fail(400, "모델 이름이 이상해.");
+  body.max_tokens = clamp(body.max_tokens, 16, p === "novelai" ? 2048 : 8192, 1024);
+  body.stream = false;
+  return fetch(`${b}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + key },
+    body: JSON.stringify(body),
+    signal: timeout(170000),
+  });
+}
+
+/* 저장소: 이야기(메타 + 쪼갠 본문), 틀린 횟수, AI 호출 횟수 */
+export class Store extends DurableObject {
+  async lockLeft(ip) {
+    const f = await this.ctx.storage.get("fail:" + ip);
+    return f && f.until > Date.now() ? f.until - Date.now() : 0;
+  }
+  async fail(ip) {
+    const k = "fail:" + ip,
+      now = Date.now();
+    let f = (await this.ctx.storage.get(k)) || { n: 0, first: now, until: 0 };
+    if (now - f.first > FAIL_WINDOW) f = { n: 0, first: now, until: 0 };
+    f.n++;
+    let left = FAIL_MAX - f.n;
+    if (left <= 0) f = { n: 0, first: now, until: now + LOCK_MS };
+    await this.ctx.storage.put(k, f);
+    return Math.max(0, left);
+  }
+  async clearFail(ip) {
+    await this.ctx.storage.delete("fail:" + ip);
+  }
+  async gate() {
+    const now = Date.now();
+    const r = (await this.ctx.storage.get("rate:chat")) || { t: [], day: 0, dayStart: now };
+    r.t = r.t.filter((x) => now - x < 600e3);
+    if (now - r.dayStart > 864e5) (r.day = 0), (r.dayStart = now);
+    if (r.t.length >= CHAT_10MIN) return { ok: false, msg: "10분 동안 AI를 너무 많이 불렀어. 조금 쉬었다가 해 줘." };
+    if (r.day >= CHAT_DAY) return { ok: false, msg: "오늘 부를 수 있는 횟수를 다 썼어. 내일 다시 해 줘." };
+    r.t.push(now);
+    r.day++;
+    await this.ctx.storage.put("rate:chat", r);
+    return { ok: true };
+  }
+  async list() {
+    const m = await this.ctx.storage.list({ prefix: "meta:" });
+    return [...m.values()].map(({ id, title, updated, len }) => ({ id, title, updated, len })).sort((a, b) => b.updated - a.updated);
+  }
+  async read(id) {
+    const meta = await this.ctx.storage.get("meta:" + id);
+    if (!meta) return null;
+    const keys = Array.from({ length: meta.chunks }, (_, i) => `story:${id}:${i}`);
+    const parts = await this.ctx.storage.get(keys);
+    return keys.map((k) => parts.get(k) || "").join("");
+  }
+  async write(id, title, updated, text) {
+    const old = await this.ctx.storage.get("meta:" + id);
+    if (!old) {
+      const count = (await this.ctx.storage.list({ prefix: "meta:" })).size;
+      if (count >= STORIES_MAX) return { error: `이야기가 ${STORIES_MAX}개를 넘어서 더 만들 수 없어. 안 쓰는 이야기를 지워 줘.` };
+    }
+    const n = Math.max(1, Math.ceil(text.length / CHUNK));
+    const entries = { ["meta:" + id]: { id, title: title || "제목 없음", updated, len: text.length, chunks: n } };
+    for (let i = 0; i < n; i++) entries[`story:${id}:${i}`] = text.slice(i * CHUNK, (i + 1) * CHUNK);
+    await this.ctx.storage.put(entries);
+    if (old && old.chunks > n) await this.ctx.storage.delete(Array.from({ length: old.chunks - n }, (_, i) => `story:${id}:${n + i}`));
+    return { ok: true, updated };
+  }
+  async remove(id) {
+    const meta = await this.ctx.storage.get("meta:" + id);
+    if (!meta) return;
+    await this.ctx.storage.delete(["meta:" + id, ...Array.from({ length: meta.chunks }, (_, i) => `story:${id}:${i}`)]);
+  }
+}

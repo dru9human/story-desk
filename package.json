@@ -1,0 +1,12 @@
+{
+  "name": "story-desk",
+  "private": true,
+  "description": "소설 책상: 소설 배경·등장인물·내용 칸이 있는 AI 소설 이어쓰기 사이트 (Cloudflare Worker)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}
