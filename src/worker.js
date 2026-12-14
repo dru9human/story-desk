@@ -23,6 +23,13 @@ const IMG_PER_WORLD = 600; // 세계 하나에 저장할 수 있는 그림 수
 
 const NAME = { novelai: "노벨AI", gemini: "제미나이", grok: "그록" };
 const KEY = { novelai: "NOVELAI_KEY", gemini: "GEMINI_KEY", grok: "XAI_KEY" };
+// 키를 붙여 넣을 때 딸려 온 따옴표·띄어쓰기·"Bearer"는 떼고 씀
+const cleanKey = (v) =>
+  String(v || "")
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/^bearer\s+/i, "")
+    .trim();
 const base = (env, p) =>
   String(
     { novelai: env.NOVELAI_BASE || "https://text.novelai.net/oa/v1", gemini: env.GEMINI_BASE || "https://generativelanguage.googleapis.com/v1beta", grok: env.XAI_BASE || "https://api.x.ai/v1" }[p],
@@ -42,7 +49,7 @@ async function passOk(given, env) {
   const [a, b] = await Promise.all([digest(given), digest(env.PASSPHRASE)]);
   return crypto.subtle.timingSafeEqual(a, b);
 }
-const providers = (env) => Object.keys(KEY).filter((p) => env[KEY[p]]);
+const providers = (env) => Object.keys(KEY).filter((p) => cleanKey(env[KEY[p]]));
 
 export default {
   async fetch(req, env) {
@@ -90,7 +97,7 @@ async function api(req, env, url) {
   const ai = path.match(/^\/api\/ai\/(novelai|gemini|grok)\/(chat|models)$/);
   if (ai) {
     const [, p, op] = ai;
-    const key = env[KEY[p]];
+    const key = cleanKey(env[KEY[p]]);
     if (!key) return fail(400, `${NAME[p]} 키가 아직 설정되지 않았어. 클라우드플레어 설정에서 ${KEY[p]}를 넣어 줘.`);
     if (op === "models") return passThrough(await models(p, key, env));
     if (method !== "POST") return fail(405, "POST로만 부를 수 있어.");
@@ -111,7 +118,7 @@ async function api(req, env, url) {
   // 노벨AI 그림: 그리기(generate-image) · 표정 바꾸기(augment-image) · 남은 Anlas
   const nai = path.match(/^\/api\/nai\/(image|augment|account)$/);
   if (nai) {
-    const key = env.NOVELAI_KEY;
+    const key = cleanKey(env.NOVELAI_KEY);
     if (!key) return fail(400, "노벨AI 키가 아직 설정되지 않았어. 클라우드플레어 설정에서 NOVELAI_KEY를 넣어 줘.");
     const ib = String(env.NOVELAI_IMAGE_BASE || "https://image.novelai.net").replace(/\/+$/, "");
     if (nai[1] === "account") {

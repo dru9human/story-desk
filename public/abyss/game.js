@@ -856,7 +856,7 @@
   async function turn(mode, input) {
     if (busy || !G.meet) return;
     const m = G.meet, cid = m.cid, r = R(cid), c = C(cid);
-    const rec = { mode, input: input || '', logLen: r.log.length, aff: r.aff, gain: m.gain, dayGain: G.gainDay[cid] || 0, pins: r.pins.length, rumors: G.rumors.length, talk: m.talk, sugg: m.sugg, mood: m.mood, lover: G.lover, cool: r.cool };
+    const rec = { mode, input: input || '', logLen: r.log.length, aff: r.aff, gain: m.gain, dayGain: G.gainDay[cid] || 0, pins: r.pins.length, rumors: G.rumors.length, talk: m.talk, sugg: m.sugg, mood: m.mood, lover: G.lover, cool: r.cool, scenes: m.scenes || 0 };
     let ok = false, confessOk = false;
     if (mode !== 'greet') {
       r.log.push({ r: 'me', t: input });
@@ -974,6 +974,7 @@
     if (rec.mood) setMood(rec.mood);
     if (G.lover !== rec.lover) { if (G.lover) R(G.lover).lover = false; G.lover = rec.lover; }
     r.cool = rec.cool;
+    m.scenes = rec.scenes || 0;
   }
   async function retryTurn() {
     const m = G.meet;
@@ -1068,6 +1069,7 @@
       ent.w = sceneStore(g);
       ent.p = res.portrait ? 1 : 0;
       if (res.cap) ent.t = res.cap;
+      if (!r.log.includes(ent)) { window.WORLD.dropScene(ent.w, res.k); return; } // 그리는 동안 되돌린 장면은 버림
       g.album.push({ w: ent.w, k: res.k, cap: ent.t || c.n, cid, d: ent.d, p: ent.p });
       if (ent.why === 'confess') r.endCg = { w: ent.w, k: res.k };
       K.toast('📸 ' + esc(c.n) + ' 그림이 나왔어', 'good', 2200);

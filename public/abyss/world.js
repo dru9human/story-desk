@@ -148,15 +148,18 @@
     return b;
   }
   const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('그림을 읽지 못했어.')); r.readAsDataURL(blob); });
+  const release = (im) => { try { if (im && im.close) im.close(); } catch (e) { } }; // 아이폰 메모리 아끼기
   async function pngOf(blob) {
-    const im = await bitmapOf(blob), c = canvas(im.width, im.height);
+    const im = await bitmapOf(blob), c = canvas(im.width, im.height), w = im.width, h = im.height;
     c.getContext('2d').drawImage(im, 0, 0);
-    return { b64: await b64(await toBlob(c, 'image/png')), w: im.width, h: im.height };
+    release(im);
+    return { b64: await b64(await toBlob(c, 'image/png')), w, h };
   }
   async function shrink(blob, max, alpha) {
     const im = await bitmapOf(blob), k = Math.min(1, max / Math.max(im.width, im.height));
     const c = canvas(Math.max(1, Math.round(im.width * k)), Math.max(1, Math.round(im.height * k)));
     c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    release(im);
     return encode(c, alpha);
   }
   // 정밀 참조용 그림: V4.5는 정해진 세 크기 중 하나에 검은 띠로 맞추고(노벨AI 화면과 같게), V5는 긴 쪽 1536까지
@@ -177,8 +180,9 @@
     g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = '#fff'; g.fillRect(x, y, w, h); // 투명한 그림은 흰 바탕 위에
     g.drawImage(im, x, y, w, h);
+    release(im);
     const out = await b64(await toBlob(c, 'image/png'));
-    if (tag) { refCache.set(key, out); if (refCache.size > 8) refCache.delete(refCache.keys().next().value); }
+    if (tag) { refCache.set(key, out); if (refCache.size > 4) refCache.delete(refCache.keys().next().value); }
     return out;
   }
   // 흰 바탕 지우기: 위·양옆 가장자리에서 바탕색과 비슷한 곳을 따라 들어가며 투명하게 (아래는 몸이 잘려 있어서 안 건드림)
@@ -186,6 +190,7 @@
     const im = await bitmapOf(blob), W = im.width, H = im.height;
     const c = canvas(W, H), g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(im, 0, 0);
+    release(im);
     const id = g.getImageData(0, 0, W, H), d = id.data;
     let r = 0, gg = 0, b = 0, n = 0;
     const take = (x, y) => { const i = (y * W + x) * 4; r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; };
@@ -206,7 +211,9 @@
       if (y < H - 1) push(p + W);
     }
     let minX = W, minY = H, maxX = 0;
-    for (let p = 0; p < W * H; p++) {
+    const ratio = qt / (W * H); // 지운 비율
+    const keep = ratio < 0.03 || ratio > 0.9; // 흰 바탕을 못 찾았거나 인물까지 지워질 뻔하면 원본 그대로
+    for (let p = 0; !keep && p < W * H; p++) {
       if (bg[p]) { d[p * 4 + 3] = 0; continue; }
       const x = p % W, y = (p / W) | 0;
       let k = 0;
@@ -219,7 +226,8 @@
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
     }
-    g.putImageData(id, 0, 0);
+    if (!keep) g.putImageData(id, 0, 0);
+    if (!crop && keep) crop = { x: 0, y: 0, w: W, h: H };
     if (!crop) {
       // 같은 인물의 표정들은 같은 상자로 잘라야 바꿔 낄 때 안 흔들려
       if (maxX <= minX) crop = { x: 0, y: 0, w: W, h: H };
@@ -383,8 +391,10 @@
     detail = detail.replace(/\s+/g, ' ').slice(0, 160);
     if (!res.headers.get('x-upstream')) return new Error(detail || '서버 오류 (' + res.status + ')');
     const s = res.status;
-    const hint = s === 401 || s === 403 ? who + ' 키(XAI_KEY)가 틀렸거나 막혔어.' : s === 429 ? who + ' 사용 한도에 걸렸어. xAI 콘솔에서 크레딧을 확인해 줘.' : s >= 500 ? who + ' 서버가 잠깐 문제가 있어.' : who + ' 오류 (' + s + ')';
-    return new Error(hint + (detail ? ' — ' + detail : ''));
+    const badKey = s === 401 || s === 403 || /api key|incorrect.{0,20}key|invalid.{0,20}key|unauthori[sz]ed/i.test(detail);
+    const hint = badKey ? who + ' 키(XAI_KEY)가 틀렸거나 막혔어. console.x.ai에서 키를 다시 복사해서 클라우드플레어 XAI_KEY에 키만 넣어 줘.'
+      : s === 429 ? who + ' 사용 한도에 걸렸어. xAI 콘솔에서 크레딧을 확인해 줘.' : s >= 500 ? who + ' 서버가 잠깐 문제가 있어.' : who + ' 오류 (' + s + ')';
+    return Object.assign(new Error(hint + (detail && !badKey ? ' — ' + detail : '')), { badKey });
   }
   function readJson(text) {
     let t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -393,7 +403,8 @@
     if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { } }
     throw new Error('프롬프트 AI의 대답을 읽지 못했어. 다시 해 줘.');
   }
-  const hasGrok = () => (A().providers() || []).includes('grok');
+  let skipGrok = false; // '노벨AI 글 AI로 대신 쓰기'를 누르면 이번 접속 동안 그록을 안 씀
+  const hasGrok = () => !skipGrok && (A().providers() || []).includes('grok');
   const noEffort = new Set(); // 생각 길이(reasoning_effort)를 못 받는 모델
   async function pjson(system, user, opt) {
     opt = opt || {};
@@ -608,8 +619,8 @@
       if (c.ref) refs.push({ b64: await refB64(await artBlob(W.id, c.ref), W.model, 'char:' + c.ref), type: sk && c.id !== W.styleFrom ? 'character' : 'character&style' });
       if (sk && (!c.ref || c.id !== W.styleFrom)) refs.push(await styleRef(W));
       const raw = await naiLock(() => naiGen({ model: W.model, prompt, neg: NEG_PERSON, w: PORTRAIT[0], h: PORTRAIT[1], refs }, signal));
-      const cut = await cutout(raw);
-      W.crop[c.id] = cut.crop;
+      const cut = await cutout(raw).catch(async () => ({ blob: await shrink(raw, 920, true), crop: null }));
+      if (cut.crop) W.crop[c.id] = cut.crop; else delete W.crop[c.id];
       await store(W, c.id + '_raw', raw.size <= 1_650_000 ? raw : await shrink(raw, 1216, false));
       await store(W, c.id + '_n', cut.blob);
       // 기본 그림이 바뀌면 표정도 다시 (공짜)
@@ -620,8 +631,9 @@
       const c = charOf(W, job.cid), rk = W.art[c.id + '_raw'];
       if (!rk) throw new Error(c.n + '의 기본 그림이 먼저 있어야 해.');
       const raw = await artBlob(W.id, rk);
+      // 832×1216(노벨AI 보통 세로 크기)은 1024×1024보다 픽셀이 적어서 오푸스면 감정 도구가 무료야
       const out = await naiLock(() => naiEmotion(raw, job.mood, signal));
-      const cut = await cutout(out, W.crop[c.id]);
+      const cut = await cutout(out, W.crop[c.id]).catch(async () => ({ blob: await shrink(out, 920, true) }));
       await store(W, job.name, cut.blob);
       return;
     }
@@ -972,7 +984,8 @@
     $('#gTitle').textContent = gen.manage ? '🎨 ' + W.title + ' · 그림 관리' : (c.done >= c.total ? '🎨 그림 다 그렸어!' : '🎨 그림 만드는 중 · ' + c.done + '/' + c.total);
     $('#gBar').style.width = Math.round((c.done / Math.max(1, c.total)) * 100) + '%';
     const lab = gen.running ? (c.jobs.find((j) => j.name === gen.running) || {}).label : '';
-    $('#gNow').innerHTML = gen.planErr ? '<span class="warn">⚠️ ' + esc(gen.planErr) + '</span> <button type="button" class="mini" id="gPlanRetry">다시</button>'
+    $('#gNow').innerHTML = gen.planErr ? '<span class="warn">⚠️ ' + esc(gen.planErr) + '</span> <button type="button" class="mini" id="gPlanRetry">다시</button>' +
+      (hasGrok() ? ' <button type="button" class="mini" id="gPlanGlm">노벨AI 글 AI로 대신 쓰기</button>' : '')
       : planning ? (gen.pumping ? '📝 세계 정리하고 ✍️ 그림 프롬프트 쓰는 중… ' + (hasGrok() ? '(그록)' : '(노벨AI 글 AI)') : '세계 정리를 기다리는 중')
         : gen.running ? '🖌️ ' + esc(lab) + ' 그리는 중…' : gen.stop && c.done < c.total ? '⏸ 멈춤' : c.done >= c.total ? '✨ 다 됐어. 그림을 눌러서 크게 보거나 다시 만들 수 있어.' : Object.keys(gen.failed).length ? '⚠️ 못 그린 그림이 있어. 눌러서 다시 해 줘.' : '';
     const rows = [];
@@ -992,6 +1005,8 @@
     }
     const pr = $('#gPlanRetry');
     if (pr) pr.onclick = () => { gen.planErr = ''; gen.stop = false; pump(); };
+    const pg = $('#gPlanGlm');
+    if (pg) pg.onclick = () => { skipGrok = true; gen.planErr = ''; gen.stop = false; K.toast('이번엔 노벨AI 글 AI가 그림 프롬프트를 써. 새로고침하면 다시 그록을 써.', '', 3500); pump(); };
   }
   async function pump() {
     if (!gen || gen.pumping) return;
@@ -1119,6 +1134,7 @@
     const prompt = join(o.furry ? 'fur dataset' : '', cleanTags(j.base) || 'pov, close-up');
     const model = NMODEL[o.model] ? o.model : DEF_MODEL;
     const refs = o.ref ? [{ b64: await refB64(o.ref, model, o.refTag || ''), type: 'character&style' }] : [];
+    // 특별 장면은 정밀 참조 한 장(상대만) → 한 장에 5 Anlas. 크기는 노벨AI 보통 크기라 그 밖의 비용은 없어
     const blob = await naiLock(() => naiGen({ model, prompt, neg: join(NEG_PERSON, cleanTags(j.negative)), w, h, chars, refs }, o.signal));
     const k = 'sc_' + Date.now().toString(36);
     await put(o.w, k, blob.size <= 1_650_000 ? blob : await shrink(blob, 1216, false));
@@ -1131,7 +1147,7 @@
 
   window.WORLD = {
     openBuilder, hasDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, artBlob, manage, resume, stop, fillMissing, busy: busyGen,
-    makeScene, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
+    makeScene, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
     // 테스트용
     _t: { cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
   };
