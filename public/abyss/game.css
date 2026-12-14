@@ -420,3 +420,7 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .th { position: relative; }
 .th .chkb, .th .candb { position: absolute; left: 3px; top: 3px; font-style: normal; font-size: 12px; line-height: 16px; padding: 0 4px; border-radius: 6px; background: rgba(0, 0, 0, .6); }
 .th .candb { left: auto; right: 3px; background: #ffd36b; color: #3a2a00; font-weight: 700; }
+/* 📓 기억 창: 호감도·속마음 직접 고치기 */
+.affed { width: 72px; padding: 2px 6px; font-size: 15px; font-weight: 700; color: #ffb3c7; text-align: center; border-radius: 8px; }
+#memBody textarea { width: 100%; box-sizing: border-box; }
+textarea.inner { display: block; line-height: 1.55; font-size: 15px; resize: vertical; }

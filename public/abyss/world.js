@@ -778,6 +778,9 @@
      ④ 원본과 비교해 검수 → 틀리면 한 번만 다시 그림 (그래도 틀리면 ⚠️로 표시) */
   const PAINT_ANLAS = 0; // 재 보기 전 어림값: 노벨AI 안내로는 오푸스면 얼굴만 고쳐 그리기(1024 이하)는 무료
   const PAINT_RETRY = 1; // 검수에서 틀렸을 때 다시 그리는 횟수
+  const PAINT_REF = 0.6; // 기본 그림 정밀 참조 세기 (높으면 무표정을 따라 하려고 해서 표정이 약해져)
+  const isV5 = (m) => /^nai-diffusion-5/.test(String(m || ''));
+  const paintRefOn = (W) => W.paintRef !== false && !isV5(W.model);
   // 이모티콘·개그 만화 같은 표현 막기
   const FACE_NEG = 'chibi, super deformed, emoji, sticker, anger vein, exclamation mark, sweatdrop, flying sweatdrops, spoken heart, emphasis lines, streaming tears, waterfall tears, comical tears, @_@, >_<, extra eyes, thick outline';
   const PAINT_DEF = {
@@ -891,12 +894,13 @@
     A().touch();
     return fx;
   }
-  // 얼굴 둘레 네모 (원본 픽셀). 노벨AI '집중 인페인팅'처럼 이 네모만 잘라 키워서 고쳐 그리고 다시 줄여 붙임
-  const PAINT_SIDE = 1024;
+  // 얼굴 둘레 네모 (원본 픽셀). 키우거나 줄이지 않고 원래 크기 그대로 잘라서 고쳐 그림 → 선 굵기·그림체가 그대로
+  //  (64의 배수, 1024 이하라 오푸스 무료 조건 안)
   function paintView(fx, iw, ih) {
     const bs = ['le', 're', 'mo'].map((k) => fx.box[k]).filter(Boolean);
     const x0 = Math.min(...bs.map((b) => b[0])) * iw, y0 = Math.min(...bs.map((b) => b[1])) * ih, x1 = Math.max(...bs.map((b) => b[2])) * iw, y1 = Math.max(...bs.map((b) => b[3])) * ih;
-    const s = Math.round(Math.min(iw, ih, Math.max((x1 - x0) * 2.4, (y1 - y0) * 2.4, iw * 0.45)));
+    const lim = Math.max(64, Math.floor(Math.min(iw, ih, 1024) / 64) * 64);
+    const s = Math.min(lim, Math.max(Math.min(512, lim), Math.ceil(Math.max((x1 - x0) * 2.6, (y1 - y0) * 2.6, 640) / 64) * 64));
     return { x: Math.round(Math.max(0, Math.min(iw - s, (x0 + x1) / 2 - s / 2))), y: Math.round(Math.max(0, Math.min(ih - s, (y0 + y1) / 2 - s / 2))), s };
   }
   // ② 가릴 곳: 눈(눈썹까지)·입, 부끄러움은 볼까지. 노벨AI는 8픽셀 칸으로 봐서 칸에 맞춤
@@ -951,17 +955,19 @@
     const fx = c.fx, mx = (fx.moods || {})[m] || {}, rk = W.art[c.id + '_raw'];
     if (!rk) throw new Error(c.n + '의 기본 그림이 먼저 있어야 해.');
     const raw = await artBlob(W.id, rk), baseCv = await rawCanvas(raw), iw = baseCv.width, ih = baseCv.height;
-    const tags = cleanTags(mx.tags) || PAINT_DEF[m].tags, v = paintView(fx, iw, ih), T = PAINT_SIDE;
+    const tags = cleanTags(mx.tags) || PAINT_DEF[m].tags, v = paintView(fx, iw, ih), T = v.s; // 원래 크기 그대로
     const mk = maskCanvases(fx, m, tags, iw, ih, v, T);
     if (!mk.any) throw new Error('고칠 곳이 없어. 얼굴 위치를 먼저 맞춰 줘.');
     const crop = canvas(T, T), cg = crop.getContext('2d');
-    cg.imageSmoothingEnabled = true; cg.imageSmoothingQuality = 'high';
     cg.drawImage(baseCv, v.x, v.y, v.s, v.s, 0, 0, T, T);
+    // 기본 그림을 정밀 참조로 (얼굴·그림체를 붙잡아 둠, +5 Anlas). V5 인페인팅은 정밀 참조를 못 받아서 빼
+    const useRef = paintRefOn(W);
+    const refs = useRef ? [{ b64: await refB64(raw, W.model, 'base:' + rk), type: 'character&style', strength: PAINT_REF }] : [];
     const away = /looking (away|down|aside|to the side|back)|averted|closed eyes/.test(tags);
     const prompt = join(W.furry ? 'fur dataset' : '', c.gender || '1other', 'solo', c.tags, 'adult', 'portrait', 'close-up', 'front view', away ? '' : 'looking at viewer', fx.keep, tags, opt.extra, 'simple background', 'white background', W.style);
     const st = Math.max(0.3, Math.min(0.95, +opt.st || +mx.st || PAINT_DEF[m].st));
     const image = await b64(await toBlob(crop, 'image/png')), mask = await b64(await toBlob(mk.nai, 'image/png'));
-    const out = await naiLock(() => naiGen({ model: W.model, prompt, neg: join(NEG_PERSON, FACE_NEG, fx.avoid), w: T, h: T, infill: { image, mask, st } }, signal));
+    const out = await naiLock(() => naiGen({ model: W.model, prompt, neg: join(NEG_PERSON, FACE_NEG, fx.avoid), w: T, h: T, refs, infill: { image, mask, st } }, signal));
     // 가린 곳만 떼어서 원본 위에 (나머지는 원본 픽셀 그대로)
     const om = await bitmapOf(out), tmp = canvas(T, T), tg = tmp.getContext('2d');
     tg.drawImage(om, 0, 0, T, T);
@@ -970,12 +976,11 @@
     tg.drawImage(mk.soft, 0, 0);
     const fullCv = canvas(iw, ih), fg = fullCv.getContext('2d', { willReadFrequently: true });
     fg.drawImage(baseCv, 0, 0);
-    fg.imageSmoothingEnabled = true; fg.imageSmoothingQuality = 'high';
     fg.drawImage(tmp, 0, 0, T, T, v.x, v.y, v.s, v.s);
     const fullBlob = await toBlob(fullCv, 'image/png');
     // ③ 바탕은 기본 그림과 똑같은 모양으로 지움
     const cut = await cutout(fullBlob, W.crop[c.id], raw).catch(async () => ({ blob: await shrink(fullBlob, 920, true) }));
-    return { blob: cut.blob, baseCv, fullCv, st, tags };
+    return { blob: cut.blob, baseCv, fullCv, st, tags, ref: useRef };
   }
   // 눈 상자 안의 색을 숫자로 비교 (눈 색이 바뀌었는지, 없던 눈동자가 생겼는지)
   function eyeTone(cv, b) {
@@ -1028,7 +1033,7 @@
     for (let t = 0; t <= PAINT_RETRY; t++) {
       const before = W.paintCost == null ? await anlasLeft() : null;
       const r = await paintEmo(W, c, m, signal, Object.assign({}, opt, { st }));
-      if (before != null) { const after = await anlasLeft(); if (after != null && before - after >= 0 && before - after <= 200) W.paintCost = before - after; }
+      if (before != null) { const after = await anlasLeft(); if (after != null && before - after >= 0 && before - after <= 200) { W.paintCost = before - after; W.paintCostRef = r.ref; } }
       const chk = await inspect(W, c, m, r, signal);
       last = { blob: r.blob, ok: chk.ok, why: chk.why, st: r.st, tries: t + 1 };
       if (chk.ok !== false) break;
@@ -1064,7 +1069,7 @@
     delete W.cand[name];
     A().touch();
   }
-  const paintCostOf = (W) => (W.paintCost == null ? PAINT_ANLAS : W.paintCost);
+  const paintCostOf = (W) => (W.paintCost == null ? PAINT_ANLAS + (paintRefOn(W) ? REF_ANLAS : 0) : W.paintCost);
 
   /* ───────── 게임용 데이터로 바꾸기 ───────── */
   function stagesFor(me) {
@@ -1663,6 +1668,8 @@
       '</div></div>' +
       '<div class="mbtns left"><button type="button" class="btn ' + (fx.ok ? 'ghost' : 'main') + ' small" data-lab="boxes"' + (L.busy ? ' disabled' : '') + '>📍 얼굴 위치 ' + (fx.ok ? '고치기 ✓' : '확인하기') + '</button><button type="button" class="btn ghost small" data-lab="analyze"' + (L.busy ? ' disabled' : '') + '>🔍 다시 살펴보기</button></div>' +
       (L.busy === 'fx:' + c.id ? '<p class="gnow"><i class="spin"></i> 살펴보는 중…</p>' : '') + (L.err ? '<p class="warn">⚠️ ' + esc(L.err) + '</p>' : '') +
+      (isV5(W.model) ? '<p class="hint small">V5 세계라서 기본 그림 정밀 참조는 못 넣어 (노벨AI V5 인페인팅이 정밀 참조를 안 받아). 주변 그림만 보고 고쳐 그려.</p>' :
+        '<label class="chk"><input type="checkbox" data-lab="ref"' + (W.paintRef !== false ? ' checked' : '') + '> 🖼️ 기본 그림을 참조로 넣기 <small class="dim">(얼굴·그림체가 덜 달라져, 장당 +' + REF_ANLAS + ' Anlas)</small></label>') +
       '<label class="fl">꼭 지킬 태그 <small>모든 표정에 들어가</small><input data-fx="keep" value="' + esc(fx.keep) + '" autocapitalize="off" autocorrect="off" spellcheck="false"></label>' +
       '<label class="fl">나오면 안 되는 태그<input data-fx="avoid" value="' + esc(fx.avoid) + '" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>');
     out.push('<div class="labcard"><b>' + esc(c.n) + '의 감정 표현</b><p class="hint small">성격을 보고 AI가 쓴 거야. 영어 태그를 고치면 그대로 들어가. 표정이 너무 약하면 세게, 얼굴이 달라지면 약하게.</p>' + MOODS.map((m) => {
@@ -1675,7 +1682,7 @@
     out.push('<div class="labrun">' + (run
       ? '<p class="gnow"><i class="spin"></i> ' + esc(L.msg || '그리는 중…') + '</p><div class="mbtns left"><button type="button" class="btn ghost small" data-lab="stop">⏸ 멈추기</button></div>'
       : '<div class="mbtns left"><button type="button" class="btn main" data-lab="run"' + (fx.ok && !L.busy && !pumping ? '' : ' disabled') + '>🧪 표정 6장 시험 그리기</button></div>' +
-      '<p class="hint small">' + (pumping ? '지금 다른 그림을 그리는 중이야. 끝나면 누를 수 있어. ' : '') + (fx.ok ? '' : '먼저 📍 얼굴 위치를 확인해 줘. ') + (W.paintCost == null ? '노벨AI 안내로는 오푸스면 Anlas가 안 들어. 혹시 들면 장당 20 안팎이고, 첫 장을 그리면서 실제 값을 재서 보여 줄게.' : W.paintCost === 0 ? '실제로 재 보니 Anlas가 안 들어 (0).' : '실제로 재 보니 장당 ' + per + ' Anlas야. 6장이면 약 ' + per * MOODS.length + '.') + ' 검수에서 틀린 장은 한 번만 더 그려.</p>') +
+      '<p class="hint small">' + (pumping ? '지금 다른 그림을 그리는 중이야. 끝나면 누를 수 있어. ' : '') + (fx.ok ? '' : '먼저 📍 얼굴 위치를 확인해 줘. ') + (W.paintCost == null ? (paintRefOn(W) ? '기본 그림 참조 때문에 장당 약 5 Anlas가 들 거야 (고쳐 그리기 자체는 노벨AI 안내로는 오푸스면 무료).' : '노벨AI 안내로는 오푸스면 Anlas가 안 들어.') + ' 첫 장을 그리면서 실제 값을 재서 보여 줄게.' : W.paintCost === 0 ? '실제로 재 보니 Anlas가 안 들어 (0).' : '실제로 재 보니 장당 ' + per + ' Anlas야. 6장이면 약 ' + per * MOODS.length + '.') + ' 검수에서 틀린 장은 한 번만 더 그려.</p>') +
       (L.runErr ? '<p class="warn">⚠️ ' + esc(L.runErr) + '</p>' : '') + '</div>');
     // 비교
     const rows = MOODS.filter((m) => cand[c.id + '_' + m.m] || (run && L.msg));
@@ -1829,7 +1836,7 @@
     const t = e.target.closest('[data-lab]');
     if (!t || !gen || !gen.lab) return false;
     const W = gen.W, L = gen.lab, c = charOf(W, L.cid), a = t.dataset.lab, m = t.dataset.m;
-    if (a === 'mode') return true; // 체크 상자는 change에서
+    if (a === 'mode' || a === 'ref') return true; // 체크 상자는 change에서
     if (a === 'back') { if (L.busy && L.ctrl) L.ctrl.abort(); closeLab(); return true; }
     if (a === 'pick') { if (!L.busy) { L.cid = t.dataset.id; L.err = ''; L.runErr = ''; drawGen(); } return true; }
     if (!c) return true;
@@ -1858,6 +1865,14 @@
   function labChange(e) {
     if (!gen || !gen.lab) return;
     const W = gen.W, c = charOf(W, gen.lab.cid), t = e.target;
+    if (t.dataset.lab === 'ref') {
+      W.paintRef = !!t.checked;
+      t.blur();
+      if (W.paintCost != null && W.paintCostRef !== W.paintRef) delete W.paintCost; // 참조를 켜고 끄면 값이 달라서 다시 잼
+      A().touch();
+      drawGen();
+      return;
+    }
     if (t.dataset.lab === 'mode') {
       if (t.checked) { if (emoModeOf(W) !== 'paint') W.emoPrev = emoModeOf(W); W.emoMode = 'paint'; } else W.emoMode = W.emoPrev && W.emoPrev !== 'paint' ? W.emoPrev : 'gen';
       A().touch();
@@ -2083,7 +2098,7 @@
     const partner = fix(o.partner, j.partner), mine = j.both ? fix(o.me, j.me) : '';
     const partnerNeg = mine ? cleanTags(j.partner_negative) : '', meNeg = mine ? cleanTags(j.me_negative) : '';
     const chars = mine ? [{ caption: partner, uc: partnerNeg, x: 0.7, y: 0.5 }, { caption: mine, uc: meNeg, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }] : [];
-    const prompt = join(o.furry ? 'fur dataset' : '', base || 'pov, close-up');
+    const prompt = join(o.furry ? 'fur dataset' : '', base || 'pov, close-up', cleanTags(o.style)); // 서 있는 그림과 같은 그림체 태그
     const model = NMODEL[o.model] ? o.model : DEF_MODEL;
     // 참조 세기: 만화 생성기 기본값과 같은 0.6 (낮을수록 자세·구도가 자유롭고, 높을수록 얼굴이 닮아)
     const strength = o.strength == null ? 0.6 : Math.max(0.3, Math.min(1, +o.strength || 0.6));
@@ -2107,6 +2122,6 @@
     openBuilder, hasDraft, remoteDraft, syncDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, putRef, manage, resume, stop, fillMissing, busy: busyGen,
     makeScene, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
     // 테스트용
-    _t: { analyze, paintEmo, paintChecked, maskCanvases, guessBoxes, normBox, inspect, cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
+    _t: { refB64, paintView, analyze, paintEmo, paintChecked, maskCanvases, guessBoxes, normBox, inspect, cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
   };
 })();
