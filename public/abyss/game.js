@@ -355,6 +355,9 @@
     rel += '\n지금 단계에서의 태도: ' + att + '\n' + josa(ME(), '을', '를') + ' 부르는 말: ' + c.call;
     if (G.lover && G.lover !== cid) rel += '\n(' + eunneun(ME()) + ' 지금 ' + C(G.lover).n + iga(C(G.lover).n).slice(C(G.lover).n.length) + '랑 사귀는 중이야. ' + c.n + eunneun(c.n).slice(c.n.length) + ' 그걸 알아.)';
     blocks.push('[관계]\n' + rel);
+    const lv = loveText(cid, stg), mlv = meLoveText(cid, stg);
+    if (lv) blocks.push(lv);
+    if (mlv) blocks.push(mlv);
     let nowTxt = G.day + '일째 ' + D.SLOTS[G.slot] + ' · ' + P.n + ' (' + P.d + ').';
     if (G.meet) nowTxt += ' 이번 때(' + D.SLOTS[G.slot] + ')에 ' + iga(ME()) + ' 나눈 대화: ' + (G.slotTalk || 0) + '번.';
     if (G.meet && G.meet.place === 'festival') nowTxt += ' 오늘은 「' + D.FEST.n + '」 날 밤이야. ' + D.FEST.night;
@@ -1061,7 +1064,6 @@
       $('#sInput').focus();
       return;
     }
-    if (t.length > 600) t = t.slice(0, 600);
     if (text == null) { $('#sInput').value = ''; autoGrow(); }
     if (confessMode) return turn('confess', t);
     if (actMode && text == null && !/^\*.*\*$/s.test(t)) t = '*' + t.replace(/^\*+|\*+$/g, '') + '*';
@@ -1318,7 +1320,7 @@
         row('구도', (pr.orient === 'portrait' ? '세로' : '가로') + ' · ' + (pr.both ? '둘 다 나옴' : '상대만') + ' · 참조 ' + (pr.refs || 1) + '장 · 세기 ' + (+(pr.strength || 1)).toFixed(2)) +
         (rec.ask ? row('내 요청', rec.ask) : '') + row('배경·동작', pr.base) + row(C(rec.cid) ? C(rec.cid).n : '상대', pr.partner) + row((C(rec.cid) ? C(rec.cid).n : '상대') + ' 빼기', pr.partnerNeg) + row(ME(), pr.me) + row(ME() + ' 빼기', pr.meNeg) + row('빼기', pr.negative) +
         '</dl></details>' : '<p class="dim small">이 그림은 프롬프트 기록이 없어 (기능이 생기기 전 그림).</p>') +
-      (C(rec.cid) ? '<div class="redraw"><textarea id="rdAsk" rows="2" maxlength="300" placeholder="어떻게 다시 그릴까? 예: 내가 ' + esc(josa(C(rec.cid).n, '을', '를')) + ' 밀어서 넘어뜨리는 장면"></textarea>' +
+      (C(rec.cid) ? '<div class="redraw"><textarea id="rdAsk" rows="2" placeholder="어떻게 다시 그릴까? 예: 내가 ' + esc(josa(C(rec.cid).n, '을', '를')) + ' 밀어서 넘어뜨리는 장면"></textarea>' +
         '<label class="rng">참조 세기 <b id="rdStv">' + (pr && pr.strength ? (+pr.strength).toFixed(2) : '0.60') + '</b><input id="rdSt" type="range" min="0.3" max="1" step="0.05" value="' + (pr && pr.strength ? pr.strength : 0.6) + '"><small>낮을수록 자세·구도가 자유롭고, 높을수록 ' + esc(C(rec.cid).n) + ' 얼굴을 더 닮아</small></label>' +
         '<button class="btn" data-a="redo">🔄 다시 그리기</button><p class="hint">요청을 적으면 그록이 그대로 프롬프트를 다시 써. 비워 두면 같은 프롬프트로 다시 뽑아. 한 번에 5 Anlas고, 지금 그림은 앨범에 남아.</p></div>' : '') +
       '<div class="mbtns"><a class="btn ghost" data-a="dl" download="' + esc(String(rec.cap || 'scene').replace(/[\\/:*?"<>|]+/g, '')) + '.webp" href="' + (u || '#') + '">⬇️ 저장</a>' +
@@ -1473,12 +1475,30 @@
   }
 
   /* ───────── 기억 창 ───────── */
+  // 💗 연애·스킨십할 때 모습 (기억 창에서 고친 게 있으면 그걸, 없으면 세계 만들 때 적은 것)
+  const loveOf = (cid) => { const r = R(cid); return String(r && r.love != null ? r.love : (C(cid).love || '')).trim(); };
+  function loveText(cid, stg) {
+    const t = loveOf(cid), r = R(cid);
+    if (!t || isX(cid) || stg < 2) return '';
+    const how = stg >= 4 ? (r.lover ? '이제 연인이니' : '이제 연인만큼 가까우니') + ' 이 모습대로 해' : stg === 3 ? '마음이 깊어져서 이 모습이 꽤 드러나기 시작했어' : '마음이 커질수록 조금씩 이렇게 변해 가. 지금은 아주 살짝만 비쳐';
+    return '[연애·스킨십할 때 ' + C(cid).n + '의 모습] (' + how + ')\n' + t;
+  }
+  // 💗 연애·스킨십할 때 나(주인공)는: 설정에서 고친 게 있으면 그걸, 없으면 세계 만들 때 적은 것
+  const meLoveOf = () => String(G.ai.meLove != null ? G.ai.meLove : (G.world && G.world.me.love) || '').trim();
+  function meLoveText(cid, stg) {
+    const t = meLoveOf(), r = R(cid);
+    if (!t || isX(cid) || stg < 2) return '';
+    const how = stg >= 4 ? (r.lover ? '연인이라 이미 잘 알아' : '아주 가까워서 이미 잘 알아') + '. 자연스럽게 맞춰 줘' : stg === 3 ? '꽤 알게 됐어. 가끔 맞춰 줘' : '조금씩 알아 가는 중이야';
+    return '[연애·스킨십할 때 ' + ME() + '] (' + how + ')\n' + t;
+  }
   // 💭 속마음: 지금 이 인물이 {나}에 대해 속으로 하는 생각 (그 인물의 1인칭 혼잣말)
   async function innerThought(cid) {
     const c = C(cid), r = R(cid), x = isX(cid), me = ME();
     const sys = '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」에서 ' + c.n + '의 속마음을 대신 적는 작가야. 한국어로만 써. 영어·한자를 섞지 마.';
     const blocks = ['[인물: ' + c.n + ']\n' + c.sheet];
     if (!x) blocks.push('[관계]\n호감도 ' + r.aff + ' · 단계: ' + (r.lover ? '연인(사귀는 중)' : D.STAGES[stageOf(cid)].n));
+    const lv = x ? '' : loveText(cid, stageOf(cid));
+    if (lv) blocks.push(lv);
     if (r.pins.length) blocks.push('[고정 메모]\n' + r.pins.map((p) => '- ' + p.t).join('\n'));
     if (r.notes.trim()) blocks.push('[기억 노트]\n' + r.notes.trim().slice(-1500));
     const recent = r.log.slice(-24).map((e) => lineOf(cid, e)).filter(Boolean).join('\n');
@@ -1515,6 +1535,9 @@
         '<h3>💭 속마음 <small class="dim">' + (r.inner ? r.inner.d + '일째 ' + (D.SLOTS[r.inner.s] || '') + ' 기준' : 'AI가 지금 ' + esc(c.n) + '의 마음을 엿봐 줘') + '</small></h3>' +
         '<div class="inner">' + (r.inner ? '<p>' + esc(r.inner.t) + '</p>' : '<p class="dim">아직 안 엿봤어.</p>') + '</div>' +
         '<div class="row"><small class="dim">기억과 최근 대화를 보고 써</small><button class="btn ghost" id="innerGo">' + (r.inner ? '💭 다시 엿보기' : '💭 속마음 엿보기') + '</button></div>' +
+        (isX(cur) ? '' : '<h3>💗 연애·스킨십할 때 <small class="dim">호감도 ' + ((D.STAGES[2] || {}).min || 45) + '(설렘)부터 살짝, ' + ((D.STAGES[3] || {}).min || 70) + '(썸)이면 꽤, 연인이면 그대로 드러나</small></h3>' +
+          '<textarea id="loveEd" rows="3" placeholder="예: 마음이 커질수록 먼저 손을 잡으려 한다. 뽀뽀할 때는 수줍어하면서도 눈을 꼭 감는다.">' + esc(loveOf(cur)) + '</textarea>' +
+          '<p class="hint" id="loveNow">' + (stageOf(cur) >= 2 ? '지금 단계(' + esc(D.STAGES[stageOf(cur)].n) + ')라서 대화에 들어가고 있어.' : '아직은 대화에 안 들어가. 설렘 단계부터 들어가.') + '</p>') +
         '<h3>📌 고정 메모 <small class="dim">절대 안 빠져. 이름·약속·첫 키스 같은 것</small></h3><div class="pins">' +
         (r.pins.length ? r.pins.map((p, i) => '<div class="pinrow"><span class="pd">' + (p.auto ? '자동' : '직접') + '</span><input data-pi="' + i + '" value="' + esc(p.t) + '"><button data-pdel="' + i + '" title="지우기">✕</button></div>').join('') : '<p class="dim">아직 없어. 대화 옆 📌을 누르거나 아래에 적어 줘.</p>') +
         '</div><div class="pinadd"><input id="pinNew" placeholder="새 고정 메모 (예: 토요일마다 같이 산책하기로 했다)"><button class="btn" id="pinAdd">추가</button></div>' +
@@ -1524,6 +1547,8 @@
       body.querySelectorAll('[data-pdel]').forEach((el) => (el.onclick = () => { r.pins.splice(+el.dataset.pdel, 1); touch(); draw(); }));
       body.querySelector('#pinAdd').onclick = () => { const v = body.querySelector('#pinNew').value.trim(); if (!v) return; r.pins.push({ id: newId(), t: v, auto: false }); touch(); draw(); };
       body.querySelector('#pinNew').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); body.querySelector('#pinAdd').click(); } };
+      const le = body.querySelector('#loveEd');
+      if (le) le.oninput = () => { r.love = le.value; touch(); };
       body.querySelector('#innerGo').onclick = async () => {
         if (busy) return;
         const bt = body.querySelector('#innerGo');
@@ -1578,8 +1603,10 @@
       '<p class="hint">기억 공간: 한 번에 ' + BUDGET.toLocaleString('ko-KR') + '자까지 AI에게 보여 줘. 넘친다는 답이 오면 알아서 줄여. <button class="mini" id="setBudget">처음대로</button></p>' +
       '<h3>📸 특별 장면 그림</h3><label class="chk"><input id="setScene" type="checkbox"' + (a.scenes !== false ? ' checked' : '') + '> 뽀뽀·포옹 같은 특별한 순간에 노벨AI로 그림 그리기 <small class="dim">(한 장에 약 5 Anlas)</small></label>' +
       '<label class="line">그록 모델 <input id="setGrok" placeholder="비우면 자동" value="' + esc(a.grok || '') + '" spellcheck="false"></label>' +
-      '<label class="line">내 생김새 <input id="setMe" maxlength="200" placeholder="' + esc((G.world ? G.world.me.look : '') || '예: 회색 상어 수인 남자, 흰 배, 노란 우비') + '" value="' + esc(a.meLook || '') + '"></label>' +
+      '<label class="line">내 생김새 <input id="setMe" placeholder="' + esc((G.world ? G.world.me.look : '') || '예: 회색 상어 수인 남자, 흰 배, 노란 우비') + '" value="' + esc(a.meLook || '') + '"></label>' +
       '<p class="hint">특별 장면에 ' + esc(ME()) + '도 나올 때 이대로 그려. 비우면 ' + (G.world ? '세계를 만들 때 적은 생김새로' : '기본(상어 수인)으로') + ' 그려.</p>' +
+      '<label class="fl">💗 연애·스킨십할 때 나는<textarea id="setMeLove" rows="2" placeholder="예: 귀를 만져 주는 걸 좋아한다. 갑자기 안기면 부끄러워한다.">' + esc(meLoveOf()) + '</textarea></label>' +
+      '<p class="hint">상대 호감도가 설렘(' + ((D.STAGES[2] || {}).min || 45) + ')부터 조금씩 알아 가고, 연인이 되면 자연스럽게 맞춰 줘.</p>' +
       '<div class="meref"><div class="refpic small" id="setMeRefPic"><span>🖼️</span></div><div><b>내 그림</b><p class="hint">넣어 두면 둘 다 나오는 장면을 상대 그림 + 내 그림 두 장으로 그려 (한 장에 10 Anlas). 없으면 내 모습은 글로만 그려 (5 Anlas).</p>' +
       '<div class="mbtns left"><label class="btn ghost small">' + ((G.world ? G.world.me.ref : a.meRef) ? '바꾸기' : '내 그림 넣기') + '<input type="file" accept="image/*" id="setMeRef" hidden></label>' + ((G.world ? G.world.me.ref : a.meRef) ? '<button class="btn ghost small" id="setMeRefDel">빼기</button>' : '') + '</div></div></div>' +
       '<p class="hint">' + (provs.includes('grok') ? '✍️ 그림 프롬프트는 그록이 써.' : '그록 키(XAI_KEY)가 없어서 그림 프롬프트는 노벨AI 글 AI가 대신 써.') + '</p>' +
@@ -1596,6 +1623,7 @@
     box.querySelector('#setScene').onchange = (e) => { a.scenes = e.target.checked; touch(); if (G.meet) renderInput(); };
     box.querySelector('#setGrok').onchange = (e) => { a.grok = e.target.value.trim(); touch(); };
     box.querySelector('#setMe').onchange = (e) => { a.meLook = e.target.value.trim(); touch(); };
+    box.querySelector('#setMeLove').oninput = (e) => { a.meLove = e.target.value; touch(); };
     // 내 그림 미리보기·넣기·빼기
     const meW = G.world ? G.world.id : G.id, meK = G.world ? G.world.me.ref : a.meRef;
     if (meK) window.WORLD.ensure(meW, meK).then((u) => { const pic = box.querySelector('#setMeRefPic'); if (pic) pic.innerHTML = '<img src="' + u + '" alt="">'; }).catch(() => { });

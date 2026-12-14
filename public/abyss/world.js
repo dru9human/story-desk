@@ -510,8 +510,8 @@
   /* ───────── 세계 정리 (노벨AI 글 AI) ───────── */
   async function suggestPlaces(dr) {
     const sys = '너는 연애 시뮬레이션 게임의 세계를 짜는 기획자야. 요청한 형식만 써. 한국어로만 써.';
-    const cs = dr.chars.map((c) => '- ' + c.n + ' (' + c.age + '살, ' + (c.role === 'x' ? '조연' : '연애 상대') + '): ' + oneLine(c.sheet, 140) + (c.rel ? ' / 주인공과: ' + oneLine(c.rel, 60) : '')).join('\n');
-    const user = '[세계 설정] ' + (dr.title || '') + '\n' + String(dr.text || '').slice(0, 3000) + '\n\n[등장인물]\n' + cs + '\n\n' +
+    const cs = dr.chars.map((c) => '- ' + c.n + ' (' + c.age + '살, ' + (c.role === 'x' ? '조연' : '연애 상대') + '): ' + oneLine(c.sheet, 400) + (c.rel ? ' / 주인공과: ' + oneLine(c.rel, 200) : '')).join('\n');
+    const user = '[세계 설정] ' + (dr.title || '') + '\n' + String(dr.text || '').slice(0, 8000) + '\n\n[등장인물]\n' + cs + '\n\n' +
       '이 세계에서 주인공이 아침·낮·밤에 찾아갈 수 있는 장소 7곳을 정해 줘. 등장인물들이 평소에 일하거나 쉬거나 놀 만한 곳으로, 서로 겹치지 않게. 주인공의 방은 빼.\n' +
       '그리고 21일째 밤에 열리는 마지막 큰 행사(축제·파티 같은 것) 하나와, 이 세계 사람들을 묶어서 부를 말(예: 마을, 학교, 기지, 섬)도 정해 줘.\n\n' +
       '[출력 형식] 아래 줄들만 써.\n장소: 이모지 | 이름(8자 안) | 한 줄 설명(25자 안)\n(장소 줄 7개)\n행사: 이모지 | 이름(10자 안) | 한 줄 설명(30자 안)\n공동체: 한 단어';
@@ -545,8 +545,8 @@
     const me = W.me.n;
     const pl = W.places.map((p) => p.id + ' ' + p.n + (p.d ? ' (' + p.d + ')' : '')).join('\n');
     const cs = chars.map((c) => c.id + ' ' + c.n + ' · ' + c.age + '살 · ' + (c.role === 'x' ? '조연(연애 상대 아님)' : '연애 상대') +
-      '\n  생김새: ' + (c.look || '(그림 참고)') + '\n  성격·말투: ' + oneLine(c.sheet, 400) + (c.rel ? '\n  ' + wa(me) + '의 관계: ' + oneLine(c.rel, 120) : '')).join('\n');
-    const user = '[세계] ' + W.title + '\n' + W.text.slice(0, 2500) + '\n\n[주인공] ' + me + ': ' + oneLine((W.me.look || '') + ' ' + (W.me.about || ''), 300) +
+      '\n  생김새: ' + (c.look || '(그림 참고)') + '\n  성격·말투: ' + oneLine(c.sheet, 1500) + (c.rel ? '\n  ' + wa(me) + '의 관계: ' + oneLine(c.rel, 400) : '')).join('\n');
+    const user = '[세계] ' + W.title + '\n' + W.text.slice(0, 8000) + '\n\n[주인공] ' + me + ': ' + oneLine((W.me.look || '') + ' ' + (W.me.about || ''), 1000) +
       '\n\n[장소]\n' + pl + '\n\n[21일째 밤 행사] ' + W.fest.n + (W.fest.d ? ' — ' + W.fest.d : '') + '\n\n[등장인물]\n' + cs + '\n\n' +
       (others.length ? '(이 세계에는 ' + others.map((c) => c.n).join('·') + '도 있어. 이번엔 위 인물들만 써.)\n\n' : '') +
       '각 인물이 하루 중 어디에 있는지와 게임에 쓸 정보를 정해 줘. 장소는 위 번호(p1 같은 것)로만 써.\n' +
@@ -610,10 +610,10 @@
 
   async function planTags(W, signal) {
     const info = {
-      world: W.title + ': ' + W.text.slice(0, 2000),
+      world: W.title + ': ' + W.text.slice(0, 6000),
       furry: !!W.furry,
       me: { name: W.me.n, look: W.me.look || '', about: W.me.about || '', has_reference_picture: !!W.me.ref, own_tags: W.me.utags || '' },
-      chars: W.chars.map((c) => ({ id: c.id, name: c.n, age: c.age, look: c.look || '', personality: oneLine(c.sheet, 300), has_reference_picture: !!c.ref, own_tags: c.utags || '' })),
+      chars: W.chars.map((c) => ({ id: c.id, name: c.n, age: c.age, look: c.look || '', personality: oneLine(c.sheet, 800), has_reference_picture: !!c.ref, own_tags: c.utags || '' })),
       places: W.places.map((p) => ({ id: p.id, name: p.n, about: p.d || '' })),
       room: W.me.n + '의 방 (침실)',
       fest: { name: W.fest.n, about: W.fest.d || '' },
@@ -749,7 +749,7 @@
     W.chars.forEach((c, i) => {
       const o = {
         n: c.n, sp: c.sp || (W.furry ? '수인' : '사람'), age: c.age, role: c.job || (c.role === 'x' ? '조연' : home + ' 사람'), c: c.color || COLORS[i % COLORS.length], moods: 'nhbsowa',
-        call: c.call || me, know: c.know || '', sheet: sheetOf(c, W), at: fixAt(c.at, pids, c.role === 'x', i), alt: fixAt(c.alt, pids, false, i + 2), g: c.gender || '',
+        call: c.call || me, love: c.love || '', know: c.know || '', sheet: sheetOf(c, W), at: fixAt(c.at, pids, c.role === 'x', i), alt: fixAt(c.alt, pids, false, i + 2), g: c.gender || '',
         end: { t: '', d: '', cg: '', c: c.color || COLORS[i % COLORS.length] },
       };
       if (c.role === 'x') { o.x = true; o.tip = c.intro || oneLine(c.sheet, 40); extras[c.id] = o; XLI.push(c.id); }
@@ -762,10 +762,10 @@
     places.festival = { n: W.fest.n, bg: 'bg_fest', d: W.fest.d || W.fest.n };
     const castLine = W.chars.map((c) => c.n + '(' + (c.sp || '') + (c.job ? ', ' + c.job : '') + ')').join(', ');
     const world = [
-      W.title + ': ' + W.text.slice(0, 1800),
+      W.title + ': ' + W.text.slice(0, 8000), // 대화마다 들어가서, 기억 공간 때문에 8,000자까지
       home + ' 사람들: ' + castLine + '.',
       '21일째 밤에는 「' + W.fest.n + '」' + iga(W.fest.n).slice(W.fest.n.length) + ' 열려.' + (W.fest.d ? ' ' + W.fest.d : ''),
-      me + '(플레이어): ' + oneLine((W.me.look || '') + ' ' + (W.me.about || ''), 300) + '. ' + me + '의 말과 행동은 플레이어가 정해.',
+      me + '(플레이어): ' + oneLine((W.me.look || '') + ' ' + (W.me.about || ''), 1500) + '. ' + me + '의 말과 행동은 플레이어가 정해.',
     ].join('\n');
     const fs = W.fest.n.length <= 8 ? W.fest.n : '행사';
     const bgs = pids.map((p) => 'bg_' + p);
@@ -791,9 +791,9 @@
   /* ───────── 세계 만들기 화면 ───────── */
   let dr = null, drTimer = null;
   function newDraft() {
-    return { v: 1, wid: newWid(), step: 1, title: '', text: '', furry: true, model: DEF_MODEL, home: '', me: { n: '', look: '', about: '', ref: '', utags: '' }, chars: [blankChar(1)], styleFrom: '', places: [], fest: { e: '🎆', n: '', d: '' } };
+    return { v: 1, wid: newWid(), step: 1, title: '', text: '', furry: true, model: DEF_MODEL, home: '', me: { n: '', look: '', about: '', love: '', ref: '', utags: '' }, chars: [blankChar(1)], styleFrom: '', places: [], fest: { e: '🎆', n: '', d: '' } };
   }
-  function blankChar(i) { return { id: 'c' + i, n: '', age: '', role: 'li', look: '', sheet: '', rel: '', call: '', ref: '', utags: '' }; }
+  function blankChar(i) { return { id: 'c' + i, n: '', age: '', role: 'li', look: '', sheet: '', rel: '', call: '', love: '', ref: '', utags: '' }; }
   const TAG_HINT = '<small>선택 · 영어 태그를 쉼표로. 적으면 그록이 쓴 태그 대신 이걸 그대로 써</small>';
   const saveDraft = () => { clearTimeout(drTimer); drTimer = setTimeout(() => K.saveJSON(DRAFT_KEY, dr), 300); };
   function hasDraft() { const d = K.loadJSON(DRAFT_KEY, null); return !!(d && d.wid && (d.text || (d.chars || []).some((c) => c.n))); }
@@ -824,24 +824,26 @@
   function drawStep1() {
     const html = [];
     html.push('<div class="bsec"><h2>🌍 세계</h2>' +
-      '<label class="fl">세계 이름<input id="wTitle" maxlength="40" value="' + esc(dr.title) + '" placeholder="예: 구름섬의 겨울"></label>' +
-      '<label class="fl">세계 설정 <small>퍼챈스처럼 자유롭게: 어떤 곳인지, 분위기, 계절, 사람들</small><textarea id="wText" rows="7" maxlength="4000" placeholder="예: 하늘에 떠 있는 작은 섬마을. 모두 동물 수인이고, 겨울이면 구름이 눈처럼 내려. 한 달 뒤에는 별똥별 축제가 열려…">' + esc(dr.text) + '</textarea></label>' +
+      '<label class="fl">세계 이름<input id="wTitle" value="' + esc(dr.title) + '" placeholder="예: 구름섬의 겨울"></label>' +
+      '<label class="fl">세계 설정 <small>퍼챈스처럼 자유롭게: 어떤 곳인지, 분위기, 계절, 사람들</small><textarea id="wText" rows="7" placeholder="예: 하늘에 떠 있는 작은 섬마을. 모두 동물 수인이고, 겨울이면 구름이 눈처럼 내려. 한 달 뒤에는 별똥별 축제가 열려…">' + esc(dr.text) + '</textarea></label>' +
       '<label class="chk"><input id="wFurry" type="checkbox"' + (dr.furry ? ' checked' : '') + '> 동물 수인(퍼리) 세계</label>' +
       '<label class="fl">그림 모델 (노벨AI)<select id="wModel">' + Object.keys(NMODEL).map((k) => '<option value="' + k + '"' + (dr.model === k ? ' selected' : '') + '>' + NMODEL[k].n + ' — ' + NMODEL[k].d + '</option>').join('') + '</select></label></div>');
     html.push('<div class="bsec"><h2>🙋 나 (주인공)</h2><div class="cgrid">' + refBox('me', 0, dr.me.ref) + '<div class="cfields">' +
-      '<label class="fl">이름 *<input id="meN" maxlength="12" value="' + esc(dr.me.n) + '"></label>' +
-      '<label class="fl">생김새 <small>특별 장면에 둘 다 나올 때 써</small><input id="meLook" maxlength="200" value="' + esc(dr.me.look) + '" placeholder="예: 검은 고양이 수인, 회색 후드티"></label>' +
-      '<label class="fl">그림 태그 ' + TAG_HINT + '<input id="meTags" maxlength="400" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(dr.me.utags || '') + '" placeholder="예: 1boy, wolf, grey fur, red scarf"></label>' +
-      '<label class="fl">나는 어떤 사람?<textarea id="meAbout" rows="2" maxlength="400" placeholder="예: 섬에 막 이사 온 우편배달부">' + esc(dr.me.about) + '</textarea></label></div></div></div>');
+      '<label class="fl">이름 *<input id="meN" value="' + esc(dr.me.n) + '"></label>' +
+      '<label class="fl">생김새 <small>특별 장면에 둘 다 나올 때 써</small><input id="meLook" value="' + esc(dr.me.look) + '" placeholder="예: 검은 고양이 수인, 회색 후드티"></label>' +
+      '<label class="fl">그림 태그 ' + TAG_HINT + '<input id="meTags" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(dr.me.utags || '') + '" placeholder="예: 1boy, wolf, grey fur, red scarf"></label>' +
+      '<label class="fl">💗 연애·스킨십할 때 나는 <small>상대가 가까워질수록 알아 가고 맞춰 줘</small><textarea id="meLove" rows="2" placeholder="예: 귀를 만져 주는 걸 좋아한다. 갑자기 안기면 부끄러워한다.">' + esc(dr.me.love || '') + '</textarea></label>' +
+      '<label class="fl">나는 어떤 사람?<textarea id="meAbout" rows="2" placeholder="예: 섬에 막 이사 온 우편배달부">' + esc(dr.me.about) + '</textarea></label></div></div></div>');
     html.push('<div class="bsec"><h2>💞 등장인물 <small>최대 ' + MAX_CHARS + '명 · 연애 상대가 한 명은 있어야 해</small></h2>');
     dr.chars.forEach((c, i) => {
       html.push('<div class="ccard" data-i="' + i + '"><div class="chead"><b>인물 ' + (i + 1) + '</b><span class="seg"><button type="button" data-role="li" class="' + (c.role !== 'x' ? 'on' : '') + '">💞 연애 상대</button><button type="button" data-role="x" class="' + (c.role === 'x' ? 'on' : '') + '">💬 조연</button></span>' +
         (dr.chars.length > 1 ? '<button type="button" class="cdel" title="빼기">🗑️</button>' : '') + '</div><div class="cgrid">' + refBox('c', i, c.ref) + '<div class="cfields">' +
-        '<div class="row2"><label class="fl">이름 *<input data-f="n" maxlength="12" value="' + esc(c.n) + '"></label><label class="fl">나이 * <small>성인만</small><input data-f="age" type="number" inputmode="numeric" min="' + ADULT + '" max="999" value="' + esc(c.age) + '"></label></div>' +
-        '<label class="fl">생김새 <small>그림이 있으면 비워도 돼</small><input data-f="look" maxlength="300" value="' + esc(c.look) + '" placeholder="예: 하얀 털의 북극여우, 둥근 안경, 갈색 코트"></label>' +
-        '<label class="fl">그림 태그 ' + TAG_HINT + '<input data-f="utags" maxlength="400" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(c.utags || '') + '" placeholder="예: 1girl, fox girl, orange hair, round glasses"></label>' +
-        '<label class="fl">성격·말투 *<textarea data-f="sheet" rows="3" maxlength="1200" placeholder="예: 무뚝뚝하지만 속은 다정함. 짧은 반말에 말끝을 흐림. 따뜻한 차를 좋아함.">' + esc(c.sheet) + '</textarea></label>' +
-        '<label class="fl">나와의 관계<input data-f="rel" maxlength="200" value="' + esc(c.rel) + '" placeholder="예: 옆집 사는 소꿉친구"></label>' +
+        '<div class="row2"><label class="fl">이름 *<input data-f="n" value="' + esc(c.n) + '"></label><label class="fl">나이 * <small>성인만</small><input data-f="age" type="number" inputmode="numeric" min="' + ADULT + '" max="999" value="' + esc(c.age) + '"></label></div>' +
+        '<label class="fl">생김새 <small>그림이 있으면 비워도 돼</small><input data-f="look" value="' + esc(c.look) + '" placeholder="예: 하얀 털의 북극여우, 둥근 안경, 갈색 코트"></label>' +
+        '<label class="fl">그림 태그 ' + TAG_HINT + '<input data-f="utags" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(c.utags || '') + '" placeholder="예: 1girl, fox girl, orange hair, round glasses"></label>' +
+        '<label class="fl">성격·말투 *<textarea data-f="sheet" rows="3" placeholder="예: 무뚝뚝하지만 속은 다정함. 짧은 반말에 말끝을 흐림. 따뜻한 차를 좋아함.">' + esc(c.sheet) + '</textarea></label>' +
+        '<label class="fl">💗 연애·스킨십할 때 <small>호감도가 오를수록 점점 이런 모습이 돼 (설렘부터 살짝, 썸이면 꽤, 연인이면 그대로). 스킨십할 때 반응도 적어 줘</small><textarea data-f="love" rows="2" placeholder="예: 마음이 커질수록 먼저 손을 잡으려 한다. 뽀뽀할 때는 수줍어하면서도 눈을 꼭 감는다.">' + esc(c.love || '') + '</textarea></label>' +
+        '<label class="fl">나와의 관계<input data-f="rel" value=""' + esc(c.rel) + '" placeholder="예: 옆집 사는 소꿉친구"></label>' +
         '<label class="fl">나를 부르는 말 <small>길게 써도 돼 (예: 평소엔 형, 둘만 있을 땐 이름으로)</small><textarea data-f="call" rows="2" placeholder="비우면 내 이름">' + esc(c.call) + '</textarea></label></div></div></div>');
     });
     html.push((dr.chars.length < MAX_CHARS ? '<button type="button" id="cAdd" class="btn ghost">＋ 인물 추가</button>' : '') + '</div>');
@@ -861,6 +863,7 @@
     on('#meLook', 'oninput', (e) => { dr.me.look = e.target.value; saveDraft(); });
     on('#meAbout', 'oninput', (e) => { dr.me.about = e.target.value; saveDraft(); });
     on('#meTags', 'oninput', (e) => { dr.me.utags = e.target.value; saveDraft(); });
+    on('#meLove', 'oninput', (e) => { dr.me.love = e.target.value; saveDraft(); });
     body.querySelectorAll('.ccard').forEach((card) => {
       const c = dr.chars[+card.dataset.i];
       card.querySelectorAll('[data-f]').forEach((el) => (el.oninput = () => { c[el.dataset.f] = el.dataset.f === 'n' ? el.value.trim() : el.value; saveDraft(); }));
@@ -941,10 +944,10 @@
   function drawStep2() {
     const html = [];
     html.push('<div class="bsec"><h2>🗺️ 장소 <small>인물들이 아침·낮·밤에 있을 곳 (' + MIN_PLACES + '~' + MAX_PLACES + '곳). 내 방은 따로 있어</small></h2><div id="pList" class="plist">' +
-      (placeBusy ? '<p class="dim">✨ AI가 세계 설정을 보고 장소를 뽑는 중…</p>' : dr.places.map((p, i) => '<div class="prow" data-i="' + i + '"><input class="pe" maxlength="4" value="' + esc(p.e || '📍') + '" aria-label="이모지"><input class="pn" maxlength="12" value="' + esc(p.n) + '" placeholder="이름"><input class="pd" maxlength="60" value="' + esc(p.d) + '" placeholder="한 줄 설명"><button type="button" class="pdel" title="빼기">✕</button></div>').join('')) +
+      (placeBusy ? '<p class="dim">✨ AI가 세계 설정을 보고 장소를 뽑는 중…</p>' : dr.places.map((p, i) => '<div class="prow" data-i="' + i + '"><input class="pe" maxlength="4" value="' + esc(p.e || '📍') + '" aria-label="이모지"><input class="pn" value="' + esc(p.n) + '" placeholder="이름"><input class="pd" value="' + esc(p.d) + '" placeholder="한 줄 설명"><button type="button" class="pdel" title="빼기">✕</button></div>').join('')) +
       '</div><div class="mbtns left">' + (dr.places.length < MAX_PLACES ? '<button type="button" id="pAdd" class="btn ghost">＋ 장소 추가</button>' : '') + '<button type="button" id="pAI" class="btn ghost"' + (placeBusy ? ' disabled' : '') + '>🔄 AI로 다시 뽑기</button></div></div>');
-    html.push('<div class="bsec"><h2>🎆 21일째 밤 행사</h2><div class="prow fest"><input id="fE" class="pe" maxlength="4" value="' + esc(dr.fest.e || '🎆') + '"><input id="fN" class="pn" maxlength="16" value="' + esc(dr.fest.n) + '" placeholder="예: 별똥별 축제"><input id="fD" class="pd" maxlength="80" value="' + esc(dr.fest.d) + '" placeholder="한 줄 설명"></div>' +
-      '<label class="fl">이 세계 사람들을 부르는 말 <small>"마을 사람들"처럼 쓰여</small><input id="wHome" maxlength="6" value="' + esc(dr.home) + '" placeholder="예: 마을"></label></div>');
+    html.push('<div class="bsec"><h2>🎆 21일째 밤 행사</h2><div class="prow fest"><input id="fE" class="pe" maxlength="4" value="' + esc(dr.fest.e || '🎆') + '"><input id="fN" class="pn" value="' + esc(dr.fest.n) + '" placeholder="예: 별똥별 축제"><input id="fD" class="pd" value="' + esc(dr.fest.d) + '" placeholder="한 줄 설명"></div>' +
+      '<label class="fl">이 세계 사람들을 부르는 말 <small>"마을 사람들"처럼 쓰여</small><input id="wHome" value="' + esc(dr.home) + '" placeholder="예: 마을"></label></div>');
     html.push('<div class="bsec cost" id="bCost"></div>');
     html.push('<div class="bfoot"><button type="button" id="bPrev" class="btn ghost">◀ 이전</button><button type="button" id="bGo" class="btn main"' + (placeBusy ? ' disabled' : '') + '>✨ 확인 — 그림 만들기 시작</button></div>');
     $('#bBody').innerHTML = html.join('');
@@ -1007,8 +1010,8 @@
     const sf = dr.styleFrom === 'me' ? (dr.me.ref ? 'me' : '') : (dr.chars.find((c) => c.id === dr.styleFrom && c.ref) ? dr.styleFrom : ((dr.chars.find((c) => c.ref) || {}).id || ''));
     const W = {
       v: 1, id: dr.wid, title: dr.title.trim() || '나만의 세계', text: dr.text.trim(), furry: !!dr.furry, model: NMODEL[dr.model] ? dr.model : DEF_MODEL, home: (dr.home || '마을').trim(),
-      me: { n: dr.me.n, look: (dr.me.look || '').trim(), about: (dr.me.about || '').trim(), ref: dr.me.ref || '', utags: (dr.me.utags || '').trim() },
-      chars: dr.chars.map((c, i) => ({ id: c.id, n: c.n, age: parseInt(c.age, 10), role: c.role === 'x' ? 'x' : 'li', look: (c.look || '').trim(), sheet: (c.sheet || '').trim(), rel: (c.rel || '').trim(), call: (c.call || '').trim(), ref: c.ref || '', utags: (c.utags || '').trim(), color: COLORS[i % COLORS.length] })),
+      me: { n: dr.me.n, look: (dr.me.look || '').trim(), about: (dr.me.about || '').trim(), love: (dr.me.love || '').trim(), ref: dr.me.ref || '', utags: (dr.me.utags || '').trim() },
+      chars: dr.chars.map((c, i) => ({ id: c.id, n: c.n, age: parseInt(c.age, 10), role: c.role === 'x' ? 'x' : 'li', look: (c.look || '').trim(), sheet: (c.sheet || '').trim(), rel: (c.rel || '').trim(), call: (c.call || '').trim(), love: (c.love || '').trim(), ref: c.ref || '', utags: (c.utags || '').trim(), color: COLORS[i % COLORS.length] })),
       styleFrom: sf,
       places: places.map((p, i) => ({ id: 'p' + (i + 1), e: (p.e || '📍').slice(0, 4), n: p.n.trim(), d: (p.d || '').trim() })),
       fest: { e: (dr.fest.e || '🎆').slice(0, 4), n: dr.fest.n.trim(), d: (dr.fest.d || '').trim() },
@@ -1144,7 +1147,7 @@
     const me = who === 'me';
     const box = K.modal('<h2>🏷️ ' + esc(x.n || '나') + ' 그림 태그</h2>' +
       '<p class="hint">노벨AI에 들어가는 영어 태그야. 쉼표로 나눠서 고쳐 줘. 여기 적은 건 ' + (me ? '특별 장면' : '기본 그림과 특별 장면') + '에 그대로 들어가. 다 지우고 저장하면 그록이 쓴 태그로 돌아가.</p>' +
-      '<textarea id="tgText" rows="5" maxlength="600" autocapitalize="off" autocorrect="off" spellcheck="false">' + esc(join(x.gender || '', x.tags || '')) + '</textarea>' +
+      '<textarea id="tgText" rows="5" autocapitalize="off" autocorrect="off" spellcheck="false">' + esc(join(x.gender || '', x.tags || '')) + '</textarea>' +
       '<div class="mbtns"><button type="button" class="btn ghost" data-a="x">취소</button><button type="button" class="btn ' + (me ? 'main' : 'ghost') + '" data-a="save">저장</button>' +
       (me ? '' : '<button type="button" class="btn main" data-a="redo">저장하고 기본 그림 다시</button>') + '</div>', { box: 'small' });
     box.addEventListener('click', (e) => {
