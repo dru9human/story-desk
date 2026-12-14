@@ -9,7 +9,7 @@
 <title>아비스-7의 여름</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../base.css">
-<link rel="stylesheet" href="game.css?v=1">
+<link rel="stylesheet" href="game.css?v=2">
 </head>
 <body>
 
@@ -31,7 +31,7 @@
   <div class="tbox">
     <div class="tlogo">🌊</div>
     <h1>아비스-7의 여름</h1>
-    <p class="sub">수심 3천 미터, 21일 동안의 여름.<br>도윤 · 카이 · 그레이 · 태오와 마음껏 이야기해 봐.</p>
+    <p class="sub">수심 3천 미터, 21일 동안의 여름.<br>도윤 · 카이 · 그레이 · 루카와 마음껏 이야기해 봐.</p>
     <div class="faces" id="tFaces"></div>
     <div class="tbtns">
       <button id="bContinue" class="btn main" hidden>▶ 이어하기</button>
@@ -42,11 +42,28 @@
   </div>
 </section>
 
+<!-- 프롤로그 -->
+<section id="prologue" class="screen" hidden>
+  <div class="bg" id="pBg"></div>
+  <div class="pwrap">
+    <div class="pfaces" id="pFaces" hidden></div>
+    <div class="pbox">
+      <div class="ptext" id="pText"></div>
+      <div class="pbtns">
+        <button id="pSkip" class="btn ghost">건너뛰기</button>
+        <span class="pdots" id="pDots"></span>
+        <button id="pNext" class="btn main">다음 ▶</button>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- 지도 (장소·사람 고르기) -->
 <section id="map" class="screen" hidden>
   <header class="top">
     <div class="when" id="mWhen"></div>
     <div class="tools">
+      <button id="mHelp" class="tb" title="하는 법">❓</button>
       <button id="mMem" class="tb" title="기억 보기">📓<span class="lbl"> 기억</span></button>
       <button id="mSet" class="tb" title="설정">⚙️</button>
     </div>
@@ -103,7 +120,7 @@
 </section>
 
 <script src="../kit.js"></script>
-<script src="data.js?v=1"></script>
-<script src="game.js?v=1"></script>
+<script src="data.js?v=2"></script>
+<script src="game.js?v=2"></script>
 </body>
 </html>
