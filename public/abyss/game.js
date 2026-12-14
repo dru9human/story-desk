@@ -1,1 +1,1702 @@
-$(cat /tmp/game.js)
+/* 아비스-7의 여름 — 게임
+   흐름: 암호 문장 → 저장 고르기 → 지도(장소·사람) → 만남(자유 대화) → 시간이 흐름 → 21일째 밤 여름 축제
+   🌍 나만의 세계(world.js): 세계·인물을 직접 적으면 노벨AI가 그림을 그리고, 같은 규칙으로 게임이 돌아가.
+   📸 특별 장면: 대화 AI가 '장면:'을 적으면 그록이 프롬프트를 쓰고 노벨AI가 그림을 그려.
+   대화는 소설 책상 서버를 거쳐 노벨AI(GLM)가 해. 키는 서버에만 있어.
+   기억 3겹: ① 최근 대화(통째로, 남는 자리만큼) ② 기억 노트(오래된 대화 요약) ③ 고정 메모(절대 안 빠짐) + 기지 소문(공용) */
+(function () {
+  'use strict';
+  const K = window.K, D = window.D;
+  const $ = K.$, $$ = K.$$, esc = K.esc;
+
+  /* ───────── 설정값 ───────── */
+  // AI에게 한 번에 보여 줄 글자 수. 노벨AI GLM은 한글 약 1.1자 ≈ 1토큰. 넘친다는 답이 오면 스스로 줄인다.
+  let BUDGET = 20000;
+  try { const b = +localStorage.getItem('ab_budget'); if (b >= 4000) BUDGET = b; } catch (e) { }
+  const RECENT_MAX = 9000; // 아직 요약 안 한 대화가 이보다 길면 앞부분을 기억 노트로 접는다
+  const RECENT_KEEP = 4500; // 접고 나서 통째로 남겨 둘 최근 대화
+  const NOTES_MAX = 2600; // 기억 노트가 이보다 길면 다시 압축
+  const PINS_MAX = 40, RUMORS_MAX = 30, RUMORS_SHOW = 10;
+  const LEN = {
+    short: { tok: 450, n: '짧게', lines: 4, rule: '- 한 번에 짧게: 행동 0~2줄 + 대사 1~3마디. {나가} 대답할 틈을 남기고 끝내.' },
+    mid: { tok: 1100, n: '보통', lines: 8, rule: '- 한 번에 적당히: 행동·나레이션 1~4줄 + 대사 2~5마디. 호흡, 몸짓, 표정, 짧은 내면 반응을 자연스럽게 섞어 써. {나가} 대답할 틈을 남기고 끝내.' },
+    long: { tok: 1500, n: '길게', lines: 10, rule: '- 넉넉하게: 행동·나레이션 2~5줄 + 대사 3~6마디. 호흡, 몸짓, 표정, 짧은 내면 반응, 주변 분위기를 자연스럽게 섞어 써. {나가} 대답할 틈을 남기고 끝내.' },
+  };
+  const lenOf = () => LEN[(G && G.ai && G.ai.len) || 'mid'] || LEN.mid;
+  // 호감도가 이만큼이면 고백 전이어도 연인처럼 대함 (연인 단계의 min)
+  const loveAff = () => (D.STAGES[4] && D.STAGES[4].min) || 100;
+  const SCENE_AUTO = 1; // 대화 AI가 알아서 그리는 특별 장면은 만남마다 한 번까지
+
+  // 지금 세계의 플레이어 이름과 조사 ({나가} → 해솔이 / 하루가)
+  const ME = () => (D.ME && D.ME.n) || '해솔';
+  function M(str) {
+    const n = ME();
+    return String(str).replace(/\{나(가|는|를|와|랑|야)?\}/g, (_, j) => !j ? n : j === '가' ? iga(n) : j === '는' ? eunneun(n) : j === '를' ? josa(n, '을', '를') : j === '와' ? josa(n, '과', '와') : j === '랑' ? josa(n, '이랑', '랑') : josa(n, '아', '야'));
+  }
+  function SYS(cid) {
+    const r = cid && G && G.rel && G.rel[cid];
+    const lover = !!(r && r.lover), close = lover || !!(r && r.aff >= loveAff());
+    return M([
+      '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」에서 한 인물을 연기하는 배우야.',
+      '- 반드시 자연스러운 한국어로만 써. 영어·한자·일본어를 섞지 마.',
+      '- [인물]에 적힌 그 인물 하나만 연기해. {나}(플레이어)의 대사·생각·행동은 절대 지어내지 마.',
+      '- 인물의 성격·말투·나이·관계를 그대로 지켜. 다른 ' + D.HOME + ' 사람은 이야기 속에서 언급만 해.',
+      '- [고정 메모]와 [기억 노트]는 실제로 있었던 일이야. 잊거나 어긋나게 말하지 마. 기억나는 일은 자연스럽게 꺼내도 돼.',
+      '- {나가} *별표* 안에 쓴 건 {나}의 행동이야. 그 행동에 몸짓과 말로 반응해.',
+      '- 별표가 없어도 인물을 이름으로 가리키며 \'~한다\', \'~해 줘\'로 끝나는 문장은 {나}의 대사가 아니라 행동 설명이야.',
+      close ? (lover ? '- 둘은 사귀는 사이야(연인 단계).' : '- 아직 사귀자는 말은 안 했지만, 둘은 서로 마음이 아주 깊어(연인 단계).') +
+          ' 연인 단계에서는 스킨십을 무서워하거나 거부하거나 선을 긋지 마. 좋아하는 사람이라 기꺼이, 좋아서 받아들여. 부끄러워해도 좋아하는 마음이 보이게.'
+        : '- 관계 단계에 맞게 반응해. 아직 가깝지 않은데 스킨십이나 고백이 오면 당황하거나 선을 그어.',
+      close ? '' : '- 설렘은 천천히, 간질간질하게.',
+      lenOf().rule,
+      close ? '- 호감도는 냉정하게 매겨. 평범한 대화는 0이나 +1, 마음을 움직인 말·행동만 +2~+3. 연인 사이의 스킨십은 보통 0~+3이고, 스킨십 때문에 깎지는 마. 무례하거나 같은 칭찬을 되풀이하면 -1~-5.'
+        : '- 호감도는 냉정하게 매겨. 평범한 대화는 0이나 +1, 마음을 움직인 말·행동만 +2~+3, +4~+5는 아주 드문 큰 순간이야. 무례하거나, 같은 칭찬을 되풀이하거나, 관계에 비해 너무 앞서 가면 -1~-5.',
+      '- 정해진 형식 말고는 아무것도 쓰지 마.',
+    ].filter(Boolean).join('\n'));
+  }
+  function XSYS() {
+    return M([
+      '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」의 조연 한 명을 연기하는 배우야.',
+      '- 반드시 자연스러운 한국어로만 써. 영어·한자·일본어를 섞지 마.',
+      '- [인물]에 적힌 그 인물 하나만 연기해. {나}(플레이어)의 대사·생각·행동은 절대 지어내지 마.',
+      '- 너는 연애 상대가 아니야. {나랑} 짧고 재밌게 수다를 떨어. 설렘 연출은 하지 마.',
+      '- {나가} ' + D.LI.map((c) => C(c).n).join('·') + '에 대해 물으면, [네가 아는 것]에 적힌 것만 힌트로 알려 줘. 한 번에 한두 개씩, 네 성격대로. 없는 사실은 지어내지 마.',
+      '- [' + D.HOME + ' 소문]은 ' + D.HOME + ' 사람들이 다 아는 일이야. 신나서 옮겨도 돼.',
+      '- 한 번에 짧게: 행동 0~1줄 + 대사 1~3마디.',
+      '- 정해진 형식 말고는 아무것도 쓰지 마.',
+    ].join('\n'));
+  }
+
+  /* ───────── 상태 ───────── */
+  let pass = '', model = 'glm-4-6', provs = [];
+  const PRESET = Object.assign({}, D); // 아비스-7 기본 세계 (나만의 세계에서 돌아올 때 되돌림)
+  let G = null; // 지금 게임
+  let saves = [];
+  let busy = false, ctrl = null, tokenTable = null;
+  let actMode = false, confessMode = false;
+  let dirty = false, saving = false, saveTimer = null;
+  let curTab = 'places';
+  const st = {
+    get(k) { try { return localStorage.getItem(k) || sessionStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v, keep) { try { (keep ? localStorage : sessionStorage).setItem(k, v); } catch (e) { } },
+    del(k) { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) { } },
+  };
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const now = () => Date.now();
+  const img = (k) => (D.ART && window.WORLD ? window.WORLD.src(k) : 'img/' + k + '.webp');
+  // 지금 쓸 세계: null이면 아비스-7, 아니면 나만의 세계
+  function useWorld(W) {
+    Object.keys(D).forEach((k) => { if (!(k in PRESET)) delete D[k]; });
+    Object.assign(D, PRESET);
+    if (W && window.WORLD) Object.assign(D, window.WORLD.toData(W));
+    if (window.WORLD) window.WORLD.use(W || null);
+  }
+  const C = (cid) => D.chars[cid] || D.extras[cid];
+  const isX = (cid) => !!D.extras[cid];
+  const ALL = () => D.LI.concat(D.XLI);
+  const R = (cid) => G.rel[cid];
+  const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1); return w + ((c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28) ? a : b); };
+  const iga = (w) => josa(w, '이', '가');
+  const eunneun = (w) => josa(w, '은', '는');
+  const ida = (w) => josa(w, '이야', '야');
+  const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+
+  function relInit(cid) {
+    return { aff: (D.START_AFF || {})[cid] || 0, met: 0, last: 0, log: [], sumUpTo: 0, notes: (D.START_NOTES || {})[cid] || '', pins: [], cool: 0, lover: false };
+  }
+  function newGame() {
+    const rel = {};
+    ALL().forEach((c) => (rel[c] = relInit(c)));
+    return {
+      v: 1, id: newId(), created: now(), updated: now(),
+      day: 1, slot: 0, meet: null, rel, rumors: [], lover: null, free: false, finished: false, album: [],
+      gainDay: {}, dayStart: {}, xdone: {}, ai: { temp: 0.85, len: 'mid', model: '', scenes: true, grok: '' },
+    };
+  }
+  function fix(g) {
+    const b = newGame();
+    g = Object.assign(b, g || {});
+    if (!g.xdone) g.xdone = {};
+    ALL().forEach((c) => { g.rel[c] = Object.assign(relInit(c), g.rel[c] || {}); if (!Array.isArray(g.rel[c].log)) g.rel[c].log = []; if (!Array.isArray(g.rel[c].pins)) g.rel[c].pins = []; });
+    if (!Array.isArray(g.rumors)) g.rumors = [];
+    if (!Array.isArray(g.album)) g.album = [];
+    g.ai = Object.assign(b.ai, g.ai || {});
+    if (!g.gainDay) g.gainDay = {};
+    if (!g.dayStart) g.dayStart = {};
+    return g;
+  }
+  const stageOf = (cid) => D.stageOf(R(cid).aff, R(cid).lover);
+  const timeText = () => G.day + '일째 · ' + D.SLOTS[G.slot] + (G.free ? '' : (G.day >= D.DAYS ? ' · ' + D.FEST.e + ' ' + D.FEST.short + ' 날' : ' · ' + D.FEST.short + '까지 ' + (D.DAYS - G.day) + '일'));
+
+  /* ───────── 서버 ───────── */
+  async function call(path, opts) {
+    opts = opts || {};
+    const headers = Object.assign({ 'x-pass': encodeURIComponent(pass) }, opts.headers || {});
+    let res;
+    try { res = await fetch(path, Object.assign({}, opts, { headers })); } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      throw new Error('서버에 연결하지 못했어. 인터넷 연결을 확인해 줘.');
+    }
+    if (res.status === 401 && !res.headers.get('x-upstream')) {
+      const d = await res.clone().json().catch(() => ({}));
+      lockScreen(d.error || '암호 문장을 다시 넣어 줘.');
+      throw new Error(d.error || '암호 문장이 틀렸어.');
+    }
+    return res;
+  }
+  async function errorOf(res) {
+    const raw = await res.text().catch(() => '');
+    let d = null;
+    try { d = JSON.parse(raw); } catch (e) { }
+    const msg = (d && (d.error && (d.error.message || d.error) || d.detail || d.message)) || raw.slice(0, 200);
+    const detail = typeof msg === 'string' ? msg.replace(/\s+/g, ' ').slice(0, 220) : '';
+    if (!res.headers.get('x-upstream')) return new Error(detail || ('서버 오류 (' + res.status + ')'));
+    const s = res.status;
+    let m;
+    if (s === 401) m = '노벨AI 키가 틀렸어. 클라우드플레어 설정의 NOVELAI_KEY를 확인해 줘.';
+    else if (s === 402) m = '노벨AI 구독이 끝났거나 결제가 필요해.';
+    else if (s === 403) m = '노벨AI에서 막혔어. 구독 등급에서 못 쓰는 모델일 수 있어.';
+    else if (s === 404) m = '노벨AI에 그 모델이 없어. 설정에서 모델 칸을 비워 줘.';
+    else if (s === 429) m = '노벨AI 쪽에서 너무 자주 불렀대. 잠깐 쉬었다가 다시 해 줘.';
+    else if (s >= 500) m = '노벨AI 서버가 잠깐 문제가 있어. 조금 뒤에 다시 해 줘.';
+    else m = '노벨AI 오류 (' + s + ')';
+    return new Error(m + (detail ? ' — ' + detail : ''));
+  }
+
+  /* ───────── 노벨AI(GLM) 답 읽기 (소설 책상과 같은 방식) ───────── */
+  function splitThinking(raw) {
+    let answer = String(raw == null ? '' : raw), thinking = '';
+    answer = answer.replace(/<think>([\s\S]*?)<\/think>/gi, (_, t) => { thinking += t; return ''; });
+    const close = answer.search(/<\/think>/i);
+    if (close >= 0) { thinking += answer.slice(0, close); answer = answer.slice(close + 8); }
+    const open = answer.search(/<think>/i);
+    if (open >= 0) { thinking += answer.slice(open + 7); answer = answer.slice(0, open); }
+    return { answer, thinking };
+  }
+  async function readChat(res) {
+    const raw = await res.text().catch(() => '');
+    const out = { content: '', reasoning: '', finish: '', tokenIds: [], answerTokens: 0 };
+    const str = (v) => typeof v === 'string' ? v : Array.isArray(v) ? v.map(str).join('') : v && typeof v === 'object' ? (typeof v.text === 'string' ? v.text : typeof v.content === 'string' ? v.content : '') : '';
+    const take = (c) => {
+      if (!c || typeof c !== 'object') return;
+      const m = c.message || c.delta || {};
+      out.content += str(m.content) || str(c.text);
+      out.reasoning += str(m.reasoning_content) || str(m.reasoning);
+      const ids = c.token_ids || m.token_ids || c.output_ids;
+      if (Array.isArray(ids)) out.tokenIds.push(...ids.filter(Number.isInteger));
+      if (c.finish_reason) out.finish = String(c.finish_reason);
+    };
+    let d = null;
+    try { d = JSON.parse(raw); } catch (e) { }
+    if (d && typeof d === 'object') {
+      take(Array.isArray(d.choices) ? d.choices[0] : null);
+      if (!out.content && typeof d.output === 'string') out.content = d.output;
+      if (d.usage && Number.isInteger(d.usage.completion_tokens)) out.answerTokens = d.usage.completion_tokens;
+    } else if (/^data:/m.test(raw)) {
+      for (const line of raw.split(/\r?\n/)) {
+        const m = line.match(/^data:\s?(.*)$/);
+        if (!m || !m[1].trim() || m[1].trim() === '[DONE]') continue;
+        try { const c = JSON.parse(m[1]); take(Array.isArray(c && c.choices) ? c.choices[0] : null); } catch (e) { }
+      }
+    }
+    return out;
+  }
+  async function loadTokens() {
+    if (tokenTable) return tokenTable;
+    const res = await fetch('../glm4-tokens.txt?v=1').catch(() => null);
+    if (!res || !res.ok) throw new Error('노벨AI 답을 글로 바꿀 글자표를 못 불러왔어. 새로고침하고 다시 해 줘.');
+    const lines = (await res.text()).split('\n');
+    if (lines.length < 151000) throw new Error('글자표 파일이 깨졌어. 새로고침하고 다시 해 줘.');
+    return (tokenTable = lines);
+  }
+  const BYTE_OF = (() => {
+    const bs = [];
+    for (let b = 33; b <= 126; b++) bs.push(b);
+    for (let b = 161; b <= 172; b++) bs.push(b);
+    for (let b = 174; b <= 255; b++) bs.push(b);
+    const cs = bs.slice();
+    let k = 0;
+    for (let b = 0; b < 256; b++) if (!bs.includes(b)) { bs.push(b); cs.push(256 + k++); }
+    return new Map(bs.map((b, i) => [String.fromCharCode(cs[i]), b]));
+  })();
+  function glmDecode(ids, table) {
+    const bytes = [];
+    for (const id of ids) {
+      const t = table[id];
+      if (typeof t !== 'string') continue;
+      for (const ch of t) { const b = BYTE_OF.get(ch); if (b !== undefined) bytes.push(b); }
+    }
+    return new TextDecoder('utf-8').decode(new Uint8Array(bytes)).replace(/<\|[a-z_]+\|>|\[[gs]?MASK\]|<sop>|<eop>/g, '');
+  }
+  function clean(raw) {
+    let t = splitThinking(raw).answer.replace(/\r/g, '').trim();
+    const fenced = t.match(/^```[a-z]*\n([\s\S]*?)\n```$/i);
+    if (fenced) t = fenced[1].trim();
+    return t.replace(/\/nothink\s*$/i, '').trim();
+  }
+  const ctxError = () => Object.assign(new Error('노벨AI 기억 공간이 넘쳤어.'), { code: 'ctx' });
+
+  async function ai(system, user, opt) {
+    const temp = opt.temp == null ? +(G ? G.ai.temp : 0.8) : opt.temp;
+    const mdl = ((G && G.ai.model) || '').trim() || model;
+    const body = { model: mdl, messages: [{ role: 'system', content: system }, { role: 'user', content: user + '\n/nothink' }], max_tokens: Math.min(opt.tok || 700, 2048), temperature: temp, enable_thinking: false, stream: false };
+    const res = await call('/api/ai/novelai/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctrl ? ctrl.signal : undefined });
+    if (!res.ok && res.headers.get('x-upstream')) {
+      const t = await res.clone().text().catch(() => '');
+      if ([400, 413, 422].includes(res.status) && /context|length|token|too long|exceed|maximum/i.test(t)) throw ctxError();
+    }
+    if (!res.ok) throw await errorOf(res);
+    const r = await readChat(res);
+    let text = clean(r.content);
+    if (!text && r.reasoning.trim() && r.finish !== 'length') text = clean(r.reasoning);
+    if (!text && r.tokenIds.length) {
+      const table = await loadTokens();
+      const own = r.answerTokens > 0 && r.answerTokens < r.tokenIds.length ? r.tokenIds.slice(-r.answerTokens) : r.tokenIds;
+      text = clean(glmDecode(own, table));
+    }
+    if (!text) throw new Error('노벨AI가 빈 대답을 보냈어' + (r.finish === 'length' ? ' (생각하다 길이를 다 썼어)' : '') + '. 다시 해 줘.');
+    return { text, cut: r.finish === 'length' };
+  }
+  // 기억 공간이 넘치면 줄여서 다시
+  async function aiFit(build, opt) {
+    for (let attempt = 0; ; attempt++) {
+      try { const p = build(); return await ai(p.system, p.user, opt); } catch (e) {
+        if (e.code !== 'ctx' || attempt >= 3 || BUDGET <= 4000) throw e.code === 'ctx' ? new Error('노벨AI 기억 공간이 너무 작아. 기억 노트나 고정 메모를 조금 줄여 줘.') : e;
+        BUDGET = Math.max(4000, Math.floor(BUDGET * 0.6));
+        try { localStorage.setItem('ab_budget', String(BUDGET)); } catch (x) { }
+        K.toast('노벨AI 기억 공간이 생각보다 작아서 ' + BUDGET.toLocaleString('ko-KR') + '자로 줄였어', '', 3500);
+      }
+    }
+  }
+
+  /* ───────── 대화 기록 → 글 ───────── */
+  function lineOf(cid, e) {
+    const n = C(cid).n;
+    if (e.r === 'sys') return e.t;
+    if (e.r === 'me') { const t = e.t.trim(); return /^\*[^*]+\*$/.test(t) ? ME() + '(행동): ' + t.slice(1, -1) : ME() + ': ' + t; }
+    if (e.r === 'act') return '(' + e.t + ')';
+    if (e.r === 'npc') return n + ': ' + e.t;
+    return '';
+  }
+  const textOf = (cid, list) => list.map((e) => lineOf(cid, e)).filter(Boolean).join('\n');
+
+  /* ───────── 기억 3겹 ───────── */
+  async function summarizePart(cid, text) {
+    const n = C(cid).n;
+    const sys = '너는 연애 시뮬레이션 게임의 기록 담당이야. 요청한 정리만 하고, 다른 말은 하지 마. 한국어로만 써.';
+    const user = '아래는 ' + ME() + '(플레이어)' + josa(ME(), '과', '와').slice(ME().length) + ' ' + n + iga(n).slice(n.length) + ' 나눈 대화 기록이야. 앞으로 ' + n + iga(n).slice(n.length) + ' 기억해야 할 것만 정리해 줘.\n' +
+      '- 있었던 일과 나눈 이야기를 날짜 순서대로\n- ' + ME() + '에 대해 알게 된 것(좋아하는 것, 사정, 말버릇), 둘 사이 감정 변화, 약속, 비밀, 선물\n' +
+      "- '- [N일째] '로 시작하는 짧은 문장 목록으로, 500자 안으로\n- 기록에 없는 건 지어내지 마\n\n[대화 기록]\n" + text;
+    const r = await ai(sys, user, { tok: 900, temp: 0.3 });
+    return r.text.split('\n').map((l) => l.trim()).filter((l) => l && !/^\[?(정리|요약)/.test(l)).map((l) => (l.startsWith('-') ? l : '- ' + l)).join('\n');
+  }
+  async function compressNotes(cid, limit) {
+    const n = C(cid).n;
+    const sys = '너는 연애 시뮬레이션 게임의 기록 담당이야. 요청한 정리만 하고, 다른 말은 하지 마. 한국어로만 써.';
+    const user = '아래는 ' + n + iga(n).slice(n.length) + ' ' + josa(ME(), '과', '와') + ' 있었던 일을 적은 기억 노트야. 앞으로의 대화에 꼭 필요한 것만 남겨서 ' + limit + "자 안으로 다시 정리해 줘. 날짜 순서, 감정 변화, 약속, 비밀, 선물은 남겨. '- [N일째] '로 시작하는 목록으로.\n\n[기억 노트]\n" + R(cid).notes;
+    const r = await ai(sys, user, { tok: 1400, temp: 0.3 });
+    return r.text.trim();
+  }
+  // 요약 안 한 대화가 길어지면 앞부분을 기억 노트로 접는다 (force면 최근 몫만 남기고 다 접는다)
+  async function ensureMemory(cid, force) {
+    const r = R(cid);
+    let folded = false;
+    for (let guard = 0; guard < 6; guard++) {
+      const rest = r.log.slice(r.sumUpTo);
+      const len = textOf(cid, rest).length;
+      if (!force && len <= RECENT_MAX) break;
+      if (len <= RECENT_KEEP + 300) break;
+      // 뒤에서부터 RECENT_KEEP만큼 남기고 그 앞을 접는다 (지금 만남은 안 접음)
+      let keep = 0, k = r.log.length;
+      const meetStart = G.meet && G.meet.cid === cid ? G.meet.start : r.log.length;
+      while (k > r.sumUpTo && (keep < RECENT_KEEP || k > meetStart)) { k--; keep += lineOf(cid, r.log[k]).length + 1; }
+      if (k <= r.sumUpTo + 2) break;
+      setBusy(true, '🧠 ' + C(cid).n + '의 기억 노트 정리하는 중…');
+      const text = await summarizePart(cid, textOf(cid, r.log.slice(r.sumUpTo, k)));
+      r.notes = r.notes ? r.notes.replace(/\s+$/, '') + '\n' + text : text;
+      r.sumUpTo = k;
+      folded = true;
+      if (r.notes.length > NOTES_MAX) { setBusy(true, '🧠 기억 노트를 다시 압축하는 중…'); r.notes = await compressNotes(cid, Math.floor(NOTES_MAX * 0.55)); }
+      touch();
+    }
+    return folded;
+  }
+
+  /* ───────── 프롬프트 ───────── */
+  function moodGuide(cid) {
+    return C(cid).moods.split('').map((m) => m + ' ' + D.MOOD[m]).join(' / ');
+  }
+  function outFmt(cid, mode) {
+    const n = C(cid).n;
+    return [
+      '[출력 형식] 아래 줄들만, 이 순서로 써. 줄마다 맨 앞에 「표정:」「대사:」 같은 이름표를 꼭 붙여. 값만 쓰면 안 돼. 다른 말·제목·설명은 쓰지 마.',
+      '표정: (' + moodGuide(cid) + ' 중 하나의 글자)',
+      '행동: (' + n + '의 행동·표정·분위기를 3인칭으로 ' + (lenOf() === LEN.short ? '짧게' : '한두 문장으로 생생하게') + '. 없으면 이 줄은 빼)',
+      '대사: (' + n + iga(n).slice(n.length) + ' 하는 말. 따옴표 없이)',
+      '(행동:과 대사:는 필요하면 번갈아 여러 번 써도 돼. 합쳐서 ' + lenOf().lines + '줄 안으로)',
+      '호감도: ' + (mode === 'greet' ? '0 (인사 차례라 0으로 써)' : mode === 'cont' ? '0 (이야기만 이어 가는 차례라 0으로 써)' : '(이번 ' + ME() + '의 말·행동에 대한 ' + n + '의 마음 변화. -5~+5 정수와 괄호 속 짧은 이유. 예: +1 (같이 웃어 줘서))'),
+      '추천: (' + iga(ME()) + ' 할 말이나 행동 3개를 한 줄에 | 로 나눠서. 행동은 *' + josa(n, '을', '를') + ' 꼭 안아 준다*처럼 별표로. ' + n + '의 입장으로 쓰지 마. 각각 25자 안, 서로 다르게)',
+      "고정: (새로 생긴 약속·고백·첫 경험·중요한 비밀이 있을 때만 한 줄로. 없으면 '없음')",
+      "소문: (" + D.HOME + " 사람들이 알 만한 눈에 띄는 일이 있을 때만 한 줄로. 없으면 '없음')",
+      sceneOn() && mode !== 'greet' ? "장면: (뽀뽀·포옹·손잡기처럼 표정 그림만으로는 못 보여 줄 특별한 순간이 이번 차례에 일어났을 때만, 그 장면을 한 줄로. 아주 드물게. 평범한 대화면 '없음')" : '',
+      "끝: (" + n + iga(n).slice(n.length) + " 이 자리를 떠나거나 대화를 끝내면 '예', 아니면 '아니')",
+    ].filter(Boolean).join('\n');
+  }
+  function buildPrompt(cid, mode, extra) {
+    if (isX(cid)) return buildXPrompt(cid, mode);
+    const c = C(cid), r = R(cid), stg = stageOf(cid), P = D.places[G.meet ? G.meet.place : 'room'];
+    const blocks = [];
+    blocks.push('[세계]\n' + D.WORLD);
+    blocks.push('[인물: ' + c.n + ']\n' + c.sheet);
+    const next = D.STAGES[stg + 1] && stg < 4 && !r.lover ? ' (다음 단계 「' + D.STAGES[stg + 1].n + '」까지 ' + Math.max(0, D.STAGES[stg + 1].min - r.aff) + ')' : '';
+    let rel = '호감도 ' + r.aff + ' · 단계: ' + D.STAGES[stg].n + (stg === 4 && !r.lover ? '(고백 전)' : '') + next + ' · 만난 횟수 ' + r.met + '번';
+    const att = stg === 4 && !r.lover ? '아직 사귀자는 말은 안 했지만 서로 마음이 아주 깊어. 연인처럼 다정하고, 스킨십도 좋아서 받아 줘.' : D.STAGES[stg].g;
+    rel += '\n지금 단계에서의 태도: ' + att + '\n' + josa(ME(), '을', '를') + ' 부르는 말: ' + c.call;
+    if (G.lover && G.lover !== cid) rel += '\n(' + eunneun(ME()) + ' 지금 ' + C(G.lover).n + iga(C(G.lover).n).slice(C(G.lover).n.length) + '랑 사귀는 중이야. ' + c.n + eunneun(c.n).slice(c.n.length) + ' 그걸 알아.)';
+    blocks.push('[관계]\n' + rel);
+    let nowTxt = G.day + '일째 ' + D.SLOTS[G.slot] + ' · ' + P.n + ' (' + P.d + ').';
+    if (G.meet) nowTxt += ' 이번 만남에서 ' + iga(ME()) + ' 말한 횟수: ' + G.meet.talk + '/' + D.TALK_MAX + '.';
+    if (G.meet && G.meet.place === 'festival') nowTxt += ' 오늘은 「' + D.FEST.n + '」 날 밤이야. ' + D.FEST.night;
+    if (G.meet && G.meet.place === 'room') nowTxt += ' ' + c.n + iga(c.n).slice(c.n.length) + ' ' + ME() + '의 방에 찾아왔어.';
+    blocks.push('[지금]\n' + nowTxt);
+    if (r.pins.length) blocks.push('[고정 메모] (절대 잊지 마)\n' + r.pins.map((p) => '- ' + p.t).join('\n'));
+    if (r.notes.trim()) blocks.push('[기억 노트] (예전에 있었던 일)\n' + r.notes.trim());
+    const rum = G.rumors.slice(-RUMORS_SHOW);
+    if (rum.length) blocks.push('[' + D.HOME + ' 소문] (' + D.HOME + ' 사람들이 다 아는 일. 마음이 있다면 질투하거나 신경 써도 돼)\n' + rum.map((x) => '- [' + x.d + '일째] ' + x.t).join('\n'));
+    // 해야 할 일
+    let task;
+    const n = c.n;
+    if (mode === 'greet') task = G.meet && G.meet.place === 'room' ? n + iga(n).slice(n.length) + ' ' + ME() + '의 방에 막 찾아왔어. 찾아온 이유를 자연스럽게 말하며 먼저 말을 걸어.' : iga(ME()) + ' 방금 ' + P.n + '에 왔어. ' + n + iga(n).slice(n.length) + ' ' + josa(ME(), '을', '를') + ' 알아보고 지금 하던 일과 기분에 맞게 먼저 반응해.';
+    else if (mode === 'confess') task = iga(ME()) + ' 방금 ' + n + '에게 진심으로 고백했어. ' + (extra.ok ? n + eunneun(n).slice(n.length) + ' 이 고백을 받아들여. 오랫동안 쌓인 마음이 터지는 순간처럼, 설레고 따뜻하게. 결과는 바꾸지 마.' : n + eunneun(n).slice(n.length) + ' 아직 마음의 준비가 안 돼서 이번 고백은 정중하게 미뤄. ' + iga(ME()) + ' 싫은 건 아니라는 게 느껴지게, 하지만 분명히. 결과는 바꾸지 마.') + ' 고정: 줄에 이 고백을 꼭 적어.';
+    else if (mode === 'last') task = iga(ME()) + ' 방금 한 말·행동에 반응하되, 이제 ' + n + iga(n).slice(n.length) + ' 가 봐야 할 시간이야. 아쉬움을 담아 자연스럽게 대화를 마무리해. 끝: 예.';
+    else if (mode === 'cont') task = eunneun(ME()) + ' 이번 차례엔 아무 말도 하지 않고 가만히 있어. 이야기를 이어서 진행해: ' + n + '의 행동·말과 주변 상황을 나레이션으로 한 걸음 더 펼쳐 줘(새 화제, 작은 사건, 분위기 변화 같은 것). 앞에서 한 말·행동은 되풀이하지 마. ' + ME() + '의 대사·행동은 지어내지 마.';
+    else task = iga(ME()) + ' 방금 한 말·행동에 이어서 ' + josa(n, '으로서', '로서') + ' 반응해.';
+    const tail = '[이번 차례]\n' + task + '\n\n' + outFmt(cid, mode);
+    return finish(cid, blocks, tail, SYS(cid));
+  }
+  // 최근 대화: 남는 자리만큼, 뒤에서부터
+  function finish(cid, blocks, tail, sys) {
+    const r = R(cid);
+    const fixed = blocks.join('\n\n').length + tail.length + sys.length + 200;
+    const room = Math.max(1500, BUDGET - fixed);
+    const rest = r.log.slice(r.sumUpTo);
+    const lines = [];
+    let used = 0;
+    for (let i = rest.length - 1; i >= 0; i--) {
+      const l = lineOf(cid, rest[i]);
+      if (!l) continue;
+      if (used + l.length + 1 > room) { lines.unshift('(…더 앞의 대화는 기억 노트에…)'); break; }
+      lines.unshift(l);
+      used += l.length + 1;
+    }
+    blocks.push('[최근 대화]\n' + (lines.length ? lines.join('\n') : '(아직 없음)'));
+    blocks.push(tail);
+    return { system: sys, user: blocks.join('\n\n') };
+  }
+  function outFmtX(cid) {
+    const n = C(cid).n, ga = iga(n).slice(n.length);
+    return [
+      '[출력 형식] 아래 줄들만, 이 순서로 써. 줄마다 맨 앞에 「표정:」「대사:」 같은 이름표를 꼭 붙여. 값만 쓰면 안 돼. 다른 말·제목·설명은 쓰지 마.',
+      '표정: (' + moodGuide(cid) + ' 중 하나의 글자)',
+      '행동: (' + n + '의 행동을 3인칭으로 짧게. 없으면 이 줄은 빼)',
+      '대사: (' + n + ga + ' 하는 말. 따옴표 없이)',
+      '추천: (' + iga(ME()) + ' 할 말 3개를 한 줄에 | 로 나눠서. ' + n + '의 입장으로 쓰지 마. 각각 25자 안. 하나는 ' + D.LI.map((l) => C(l).n).join('·') + ' 중 누군가에 대해 묻는 말로)',
+      "소문: (새로 퍼뜨릴 만한 눈에 띄는 일이 있을 때만 한 줄로. 없으면 '없음')",
+      "끝: (" + n + ga + " 수다를 끝내면 '예', 아니면 '아니')",
+    ].join('\n');
+  }
+  function buildXPrompt(cid, mode) {
+    const c = C(cid), r = R(cid), n = c.n, ga = iga(n).slice(n.length), P = D.places[G.meet ? G.meet.place : 'lounge'];
+    const blocks = [];
+    blocks.push('[세계]\n' + D.WORLD);
+    blocks.push('[인물: ' + n + ']\n' + c.sheet);
+    const know = D.LI.map((l) => {
+      const L = C(l), rr = R(l);
+      return '- ' + L.n + ' (' + L.sp + ', ' + L.role + '): ' + L.know + ' / 요즘 ' + ME() + '에 대한 마음: ' + D.HEART[Math.min(D.stageOf(rr.aff, rr.lover), rr.lover ? 4 : 3)] + (c === D.extras.sera ? ' (세라의 분석: 호감도 약 ' + Math.round(rr.aff / 5) * 5 + '%)' : '') + ' / 보통 있는 곳: 아침 ' + D.places[L.at[0]].n + ', 낮 ' + D.places[L.at[1]].n + ', 밤 ' + D.places[L.at[2]].n;
+    }).join('\n');
+    blocks.push('[네가 아는 것] (' + iga(ME()) + ' 물으면 힌트로 조금씩만)\n' + know);
+    let nowTxt = G.day + '일째 ' + D.SLOTS[G.slot] + ' · ' + P.n + ' (' + P.d + '). 이번 수다에서 ' + iga(ME()) + ' 말한 횟수: ' + (G.meet ? G.meet.talk : 0) + '/' + D.XTALK_MAX + '.';
+    if (G.lover) nowTxt += ' ' + eunneun(ME()) + ' 지금 ' + C(G.lover).n + josa(C(G.lover).n, '과', '와').slice(C(G.lover).n.length) + ' 사귀는 중이야.';
+    if (!G.free && G.day < D.DAYS) nowTxt += ' ' + D.FEST.n + '까지 ' + (D.DAYS - G.day) + '일 남았어.';
+    blocks.push('[지금]\n' + nowTxt);
+    if (r.pins.length) blocks.push('[고정 메모] (절대 잊지 마)\n' + r.pins.map((p) => '- ' + p.t).join('\n'));
+    if (r.notes.trim()) blocks.push('[기억 노트] (예전에 있었던 일)\n' + r.notes.trim());
+    const rum = G.rumors.slice(-RUMORS_SHOW);
+    if (rum.length) blocks.push('[' + D.HOME + ' 소문]\n' + rum.map((x) => '- [' + x.d + '일째] ' + x.t).join('\n'));
+    let task;
+    if (mode === 'greet') task = iga(ME()) + ' 방금 ' + P.n + '에 왔어. ' + n + ga + ' 하던 일을 하면서 먼저 말을 걸어.';
+    else if (mode === 'last') task = iga(ME()) + ' 방금 한 말에 대답하고, 이제 하던 일로 돌아가야 해서 수다를 마무리해. 끝: 예.';
+    else task = iga(ME()) + ' 방금 한 말·행동에 이어서 ' + josa(n, '으로서', '로서') + ' 대답해.';
+    return finish(cid, blocks, '[이번 차례]\n' + task + '\n\n' + outFmtX(cid), XSYS());
+  }
+
+  /* ───────── 답 해석 ───────── */
+  const KEYS = { 표정: 'mood', 행동: 'act', 대사: 'line', 호감도: 'aff', 추천: 'sugg', 고정: 'pin', 소문: 'rumor', 장면: 'scene', 끝: 'end' };
+  const NONE = /^(없음|없다|없어|none|null|-|x|n\/a|\(없음\)|아니|아니오|no)\.?$/i;
+  const NONE_LINE = /^(없음|none|null|-|n\/a|\(없음\))\.?$/i;
+  function unq(s) { return s.trim().replace(/^["“”'‘’「『]+|["“”'‘’」』]+$/g, '').trim(); }
+  // 이름표를 빼먹고 값만 순서대로 쓴 꼬리('+1 (이유)' 줄부터) → 이름표를 붙여서 읽음
+  const LABEL_RE = /^[-*•\s]*\**\s*(표정|행동|대사|호감도|추천|고정|소문|장면|끝)\s*\**\s*[:：]/;
+  const DELTA_RE = /^(?:[+\-−–]\s*\d{1,2}|\d{1,2}(?=\s*[(（])|0)\s*(?:[(（][^)）]*[)）])?\s*[.。]?$/;
+  function relabel(text) {
+    const lines = String(text || '').split('\n').map((l) => l.trim());
+    if (lines.some((l) => /^[-*•\s]*\**\s*호감도\s*\**\s*[:：]/.test(l))) return text;
+    const i = lines.findIndex((l) => DELTA_RE.test(l));
+    if (i < 0) return text;
+    const rest = ['고정', '소문'].concat(sceneOn() ? ['장면'] : []);
+    const out = lines.slice(0, i), sugg = [];
+    let ri = 0, end = '';
+    out.push('호감도: ' + lines[i]);
+    for (const l of lines.slice(i + 1)) {
+      if (!l) continue;
+      if (LABEL_RE.test(l)) { out.push(l); continue; }
+      if (/[|｜]/.test(l) || /^[*"“'‘]/.test(l)) { sugg.push(l); continue; }
+      if (/^(예|네|응|아니|아니요|아니오|아뇨|yes|no)\s*[.!。]?$/i.test(l)) { end = '끝: ' + l; continue; }
+      if (ri < rest.length) out.push(rest[ri++] + ': ' + l);
+    }
+    if (sugg.length) out.push('추천: ' + sugg.join(' | '));
+    if (end) out.push(end);
+    return out.join('\n');
+  }
+  function parseReply(text, cid) {
+    text = relabel(text);
+    const out = { mood: '', parts: [], delta: 0, why: '', sugg: [], pin: '', rumor: '', scene: '', end: false, keyed: false };
+    const meRe = new RegExp('^' + ME().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[:：(]');
+    let last = null;
+    for (const raw of text.split('\n')) {
+      let l = raw.trim();
+      if (!l) continue;
+      const m = l.match(/^[-*•\s]*\**\s*(표정|행동|대사|호감도|추천|고정|소문|장면|끝)\s*\**\s*[:：]\s*(.*)$/);
+      if (m) {
+        out.keyed = true;
+        const k = KEYS[m[1]], v = m[2].trim();
+        last = k;
+        if (k === 'mood') { const g = v.match(/[a-z]/i); out.mood = g ? g[0].toLowerCase() : ''; }
+        else if (k === 'act') { if (v && !NONE_LINE.test(v)) out.parts.push({ r: 'act', t: v.replace(/^\(|\)$/g, '').trim() }); }
+        else if (k === 'line') { if (/^[(\[]?[a-z][)\]]?$/i.test(unq(v))) { if (!out.mood) out.mood = unq(v).replace(/[^a-z]/gi, '').toLowerCase(); } else if (v && !NONE_LINE.test(v)) out.parts.push({ r: 'npc', t: unq(v) }); }
+        else if (k === 'aff') { const g = v.match(/([+\-−–]?\s*\d+)/); if (g) out.delta = parseInt(g[1].replace(/[−–]/, '-').replace(/\s/g, ''), 10) || 0; const w = v.match(/\(([^)]*)\)/); out.why = w ? w[1].trim() : v.replace(/^[+\-−–]?\s*\d+\s*/, '').trim(); }
+        else if (k === 'sugg') out.sugg = suggOf(v).slice(0, 3);
+        else if (k === 'pin') { if (v && !NONE.test(v)) out.pin = v.replace(/^\(|\)$/g, '').trim(); }
+        else if (k === 'rumor') { if (v && !NONE.test(v)) out.rumor = v.replace(/^\(|\)$/g, '').trim(); }
+        else if (k === 'scene') { if (v && !NONE.test(v)) out.scene = v.replace(/^\(|\)$/g, '').trim().slice(0, 160); }
+        else if (k === 'end') out.end = /^(예|네|응|yes|true|o)/i.test(v);
+        continue;
+      }
+      if (/^\(?없음\)?[.。]?$/.test(l)) continue; // 빈 칸 표시('없음')는 말풍선에 안 넣음
+      // 이름표 없이 표정 글자만 온 줄("b", "(b)", "표정 b")은 표정으로 쓰고 말풍선에는 안 넣음
+      const lone = l.replace(/^[-*•\s]+/, '').replace(/^표정\s*/, '').match(/^[(\[（]?\s*([a-z])\s*[)\]）]?[.。]?$/i);
+      if (lone) { if (!out.mood) out.mood = lone[1].toLowerCase(); continue; }
+      if (meRe.test(l)) { last = null; continue; } // 플레이어 대사를 지어내면 버린다
+      if (last === 'sugg') { if (out.sugg.length < 3) out.sugg = out.sugg.concat(suggOf(l)).slice(0, 3); continue; } // 추천이 여러 줄로 오면
+      if ((last === 'line' || last === 'act') && out.parts.length) { out.parts[out.parts.length - 1].t += ' ' + l; continue; }
+      if (!out.keyed || last === null) {
+        // 형식 없이 온 글: 괄호·별표는 행동, 나머지는 대사
+        const n = C(cid).n;
+        l = l.replace(new RegExp('^' + n + '\\s*[:：]\\s*'), '');
+        if (/^[(*]/.test(l)) out.parts.push({ r: 'act', t: l.replace(/^[(*]+|[)*]+$/g, '').trim() });
+        else out.parts.push({ r: 'npc', t: unq(l) });
+      }
+    }
+    out.parts = out.parts.filter((p) => p.t);
+    out.delta = Math.max(-5, Math.min(5, out.delta));
+    const ms = C(cid).moods;
+    if (!ms.includes(out.mood)) out.mood = { z: 'n', x: 'h', a: 'w', w: 'o', o: 'h' }[out.mood] || 'n';
+    if (!ms.includes(out.mood)) out.mood = 'n';
+    if (out.sugg.length < 2) out.sugg = defaultSugg(cid);
+    return out;
+  }
+  // 추천 줄 나누기: | 가 기본, 없으면 ' / '
+  function suggOf(v) {
+    const parts = /[|｜]/.test(v) ? v.split(/\s*[|｜]\s*/) : v.split(/\s+\/\s+/);
+    return parts.map((x) => x.trim().replace(/^["“]([^"”]{1,40})["”]\s*(하고|라고|며|면서)\s.*$/, '$1')).map((x) => unq(x.replace(/^[-*•·\s]*\d*[.)]?\s*(?=\S)/, (m) => (/\*/.test(m) ? '*' : '')))).map((x) => x.trim()).filter((x) => x && x !== '*' && !NONE.test(x));
+  }
+  function defaultSugg(cid) {
+    const n = C(cid).n;
+    return ['오늘 뭐 하고 있었어?', '*' + josa(n, '을', '를') + ' 가만히 바라본다*', '같이 좀 있어도 돼?'];
+  }
+
+  /* ───────── 시간·일정 ───────── */
+  function whereIs(cid) {
+    if (!G.free && G.day >= D.DAYS && G.slot === 2) return isX(cid) ? null : 'festival';
+    const c = C(cid);
+    if (isX(cid)) return c.at[G.slot] || null;
+    const roll = hash(G.id + ':' + cid + ':' + G.day + ':' + G.slot) % 100;
+    return roll < 22 ? c.alt[G.slot] : c.at[G.slot];
+  }
+  function peopleAt(place) { return D.LI.filter((c) => whereIs(c) === place); }
+  function xAt(place) { return D.XLI.filter((c) => whereIs(c) === place); }
+  const xKey = (cid) => G.day + ':' + G.slot + ':' + cid;
+  const xDone = (cid) => !!(G.xdone && G.xdone[xKey(cid)]);
+  function startDay() {
+    G.gainDay = {};
+    G.xdone = {};
+    G.dayStart = {};
+    D.LI.forEach((c) => (G.dayStart[c] = R(c).aff));
+  }
+  function decay() {
+    // 사흘 넘게 안 만나면 하루에 1씩 식는다 (연인은 2일부터 서운해함)
+    const lost = [];
+    D.LI.forEach((c) => {
+      const r = R(c);
+      const gap = G.day - (r.last || 0);
+      const lim = r.lover ? 2 : 3;
+      if (r.met > 0 && gap > lim && r.aff > 0) { r.aff = Math.max(0, r.aff - 1); lost.push(c); }
+    });
+    return lost;
+  }
+  function advance() {
+    G.meet = null;
+    G.slot++;
+    if (G.slot > 2) return endDay();
+    touch();
+    showMap();
+  }
+  function endDay() {
+    const ended = G.day;
+    const rows = D.LI.map((c) => {
+      const d = R(c).aff - (G.dayStart[c] == null ? R(c).aff : G.dayStart[c]);
+      return '<div class="drow"><img src="' + img(c + '_' + (d > 0 ? 'h' : d < 0 ? 's' : 'n')) + '" alt=""><b>' + C(c).n + '</b><span class="stg">' + D.STAGES[stageOf(c)].n + '</span><span class="dv ' + (d > 0 ? 'up' : d < 0 ? 'down' : '') + '">' + (d > 0 ? '❤️ +' + d : d < 0 ? '💔 ' + d : '·') + '</span><span class="av">' + R(c).aff + '</span></div>';
+    }).join('');
+    G.day++;
+    G.slot = 0;
+    const lost = decay();
+    startDay();
+    touch();
+    if (!G.free && ended >= D.DAYS) { flush(); return finale(); }
+    const lostTxt = lost.length ? '<p class="hint">한동안 못 본 ' + lost.map((c) => C(c).n).join('·') + iga(C(lost[lost.length - 1]).n).slice(C(lost[lost.length - 1]).n.length) + ' 조금 서운해해. (❤️ -1)</p>' : '';
+    const fest = !G.free && G.day === D.DAYS ? '<p class="gold-t"><b>' + D.FEST.e + ' 오늘 밤은 「' + esc(D.FEST.n) + '」 날이야!</b> 밤에 같이 갈 사람을 골라 봐. ' + esc(D.FEST.short) + '에서 하는 고백은 더 잘 받아들여져.</p>' : '';
+    const box = K.modal('<h2>🌙 ' + ended + '일째 끝</h2><div class="drows">' + rows + '</div>' + lostTxt + fest + '<div class="mbtns"><button class="btn main" data-a="go">☀️ ' + G.day + '일째 아침으로</button></div>', { box: 'small dayend' });
+    box.querySelector('[data-a=go]').onclick = () => { K.closeModal(); showMap(); };
+    flush();
+  }
+  function finale() {
+    G.finished = true;
+    touch();
+    if (G.lover) showEnding(G.lover, true);
+    else showEnding(null, true);
+  }
+
+  /* ───────── 화면 전환 ───────── */
+  function screen(id) {
+    ['title', 'prologue', 'map', 'scene', 'ending', 'builder', 'gen'].forEach((s) => ($('#' + s).hidden = s !== id));
+    $('#lock').hidden = true;
+  }
+  function lockScreen(msg) {
+    pass = '';
+    st.del('sd_pass');
+    ['title', 'prologue', 'map', 'scene', 'ending', 'builder', 'gen'].forEach((s) => ($('#' + s).hidden = true));
+    $('#lock').hidden = false;
+    $('#lockMsg').textContent = msg || '';
+    $('#lockMsg').className = 'lockmsg';
+    setTimeout(() => $('#lockPass').focus(), 50);
+  }
+  async function login(p, remember, silent) {
+    const msg = $('#lockMsg');
+    if (!silent) { msg.textContent = '확인하는 중…'; msg.className = 'lockmsg ok'; }
+    let res, d;
+    try {
+      res = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pass: p }) });
+      d = await res.json().catch(() => ({}));
+    } catch (e) {
+      lockScreen('서버에 연결하지 못했어. 인터넷 연결을 확인해 줘.');
+      return false;
+    }
+    if (!res.ok) {
+      lockScreen(d.error || ('들어가지 못했어 (' + res.status + ')'));
+      return false;
+    }
+    pass = p;
+    model = d.novelaiModel || 'glm-4-6';
+    provs = Array.isArray(d.providers) ? d.providers : [];
+    if (!(d.providers || []).includes('novelai')) K.toast('서버에 노벨AI 키(NOVELAI_KEY)가 없어서 대화가 안 돼. 클라우드플레어 설정에서 넣어 줘.', 'bad', 7000);
+    st.del('sd_pass');
+    st.set('sd_pass', p, remember);
+    $('#lockPass').value = '';
+    await showTitle();
+    return true;
+  }
+
+  /* ───────── 시작 화면·저장 ───────── */
+  async function refreshSaves() {
+    try {
+      const res = await call('/api/stories?kind=game');
+      if (res.ok) saves = await res.json();
+    } catch (e) { if (e.name !== 'AbortError') K.toast(esc(e.message), 'bad', 4000); }
+  }
+  async function showTitle() {
+    if (window.WORLD) window.WORLD.stop();
+    useWorld(null);
+    screen('title');
+    $('#bWorld').innerHTML = window.WORLD && window.WORLD.hasDraft() ? '🌍 세계 이어서 만들기' : '🌍 새 세계 만들기 <small>내 캐릭터로</small>';
+    $('#tFaces').innerHTML = D.LI.map((c) => '<figure><img src="' + img(c + '_h') + '" alt=""><figcaption>' + C(c).n + '<small>' + C(c).sp + ' · ' + C(c).role + '</small></figcaption></figure>').join('');
+    $('#saveList').innerHTML = '<p class="dim">저장 목록 불러오는 중…</p>';
+    await refreshSaves();
+    const last = st.get('ab_last');
+    $('#bContinue').hidden = !saves.length;
+    $('#bContinue').dataset.id = saves.length ? (saves.find((s) => s.id === last) || saves[0]).id : '';
+    $('#saveList').innerHTML = saves.length ? '<h3>📂 저장된 게임</h3>' + saves.map((s) => '<div class="srow" data-id="' + esc(s.id) + '"><button class="sopen" data-id="' + esc(s.id) + '">' + esc(s.title) + '<small>' + new Date(s.updated).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '</small></button><button class="sdel" data-id="' + esc(s.id) + '" title="지우기">🗑️</button></div>').join('') : '';
+  }
+  async function openSave(id) {
+    try {
+      const res = await call('/api/story?id=' + encodeURIComponent(id));
+      if (!res.ok) throw await errorOf(res);
+      const g = await res.json();
+      if (window.WORLD) window.WORLD.stop();
+      useWorld(g && g.world ? g.world : null);
+      G = fix(g);
+      st.set('ab_last', G.id, true);
+      if (G.world) {
+        await loadArt(G.world);
+        if (!G.world.ready) return window.WORLD.resume(G.world); // 그림을 다 못 그린 세계는 이어서 그리기
+        if (window.WORLD.fillMissing(G.world)) K.toast('🎨 못 그린 표정을 뒤에서 마저 그릴게', '', 2500);
+      }
+      if (!G.dayStart || !Object.keys(G.dayStart).length) startDay();
+      if (G.finished && !G.free) return showEnding(G.lover, true);
+      if (G.meet) return showScene(true);
+      showMap();
+    } catch (e) { if (e.name !== 'AbortError') K.toast(esc(e.message), 'bad', 5000); }
+  }
+  function titleOf() {
+    const best = D.LI.slice().sort((a, b) => R(b).aff - R(a).aff)[0];
+    return (G.world ? '🌍 ' : '') + D.TITLE + ' · ' + G.day + '일째 ' + D.SLOTS[G.slot] + (G.lover ? ' · 💕 ' + C(G.lover).n : ' · ' + C(best).n + ' ❤️' + R(best).aff);
+  }
+  function touch() {
+    if (!G) return;
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 1500);
+  }
+  async function save() {
+    if (!G || saving || !dirty) return;
+    saving = true;
+    dirty = false;
+    G.updated = now();
+    const text = JSON.stringify(G);
+    try { localStorage.setItem('ab_cache', text); } catch (e) { }
+    try {
+      const res = await call('/api/story?id=' + G.id + '&kind=game', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-title': encodeURIComponent(titleOf()), 'x-updated': String(G.updated) }, body: text });
+      if (!res.ok) throw await errorOf(res);
+      st.set('ab_last', G.id, true);
+    } catch (e) {
+      dirty = true;
+      if (e.name !== 'AbortError') K.toast('저장하지 못했어: ' + esc(e.message), 'bad', 4000);
+    } finally {
+      saving = false;
+      if (dirty) { clearTimeout(saveTimer); saveTimer = setTimeout(save, 5000); }
+    }
+  }
+  function flush() { clearTimeout(saveTimer); return save(); }
+
+  /* ───────── 지도 ───────── */
+  function heart(cid) {
+    const r = R(cid), s = stageOf(cid);
+    return '<span class="hbar s' + s + '"><i style="width:' + Math.min(100, r.aff) + '%"></i></span>';
+  }
+  function showMap() {
+    if (!G) return;
+    screen('map');
+    $('#map').style.backgroundImage = D.ART ? 'linear-gradient(rgba(4, 12, 26, .7), rgba(4, 12, 26, .92)), url(' + img(D.places[D.MAP[0]].bg) + ')' : '';
+    $('#mWhen').innerHTML = '<b>' + G.day + '일째</b> · ' + ['☀️ 아침', '🌤️ 낮', '🌙 밤'][G.slot] + (G.free ? '' : G.day >= D.DAYS ? ' · <span class="gold-t">' + D.FEST.e + ' ' + esc(D.FEST.short) + ' 날</span>' : ' <small>· ' + esc(D.FEST.short) + '까지 ' + (D.DAYS - G.day) + '일</small>');
+    $('#mAlbum').hidden = !(G.album && G.album.length);
+    const fest = !G.free && G.day >= D.DAYS && G.slot === 2;
+    // 장소
+    const list = fest ? ['festival'] : D.MAP;
+    $('#mPlaces').innerHTML = list.map((p) => {
+      const who = fest ? D.LI : peopleAt(p), xs = fest ? [] : xAt(p);
+      const faces = who.map((c) => '<img src="' + img(c + '_n') + '" alt="' + C(c).n + '" title="' + C(c).n + '">').join('') + xs.map((c) => '<img class="x' + (xDone(c) ? ' done' : '') + '" src="' + img(c + '_n') + '" alt="' + C(c).n + '" title="' + C(c).n + ' (수다)">').join('');
+      return '<button class="place' + (who.length ? ' busy' : xs.length ? ' xonly' : '') + '" data-place="' + p + '" style="background-image:linear-gradient(rgba(4,14,28,.15),rgba(4,14,28,.85)),url(' + img(D.places[p].bg) + ')"><b>' + D.places[p].n + '</b><span class="who">' + (faces || '<small>아무도 없어</small>') + '</span></button>';
+    }).join('');
+    // 사람
+    $('#mPeople').innerHTML = D.LI.map((c) => {
+      const p = whereIs(c), r = R(c);
+      return '<div class="pcard" style="--c:' + C(c).c + '"><img src="' + img(c + '_n') + '" alt=""><div class="pinfo"><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + C(c).age + '살 · ' + C(c).role + '</small>' +
+        '<div class="prel">' + (r.lover ? '💕 연인' : D.STAGES[stageOf(c)].n) + ' · ❤️ ' + r.aff + heart(c) + '</div><div class="pwhere">지금: ' + D.places[p].n + (r.last ? ' · 마지막으로 만난 날 ' + r.last + '일째' : ' · 아직 안 만났어') + '</div></div>' +
+        '<button class="btn" data-go="' + c + '">찾아가기</button></div>';
+    }).join('') + (fest ? '' : (D.XLI.length ? '<h3 class="xhead">💬 ' + esc(D.HOME) + ' 사람들 <small>수다 떨면 힌트·소문을 들을 수 있어. 시간은 안 흘러 (한 시간대에 한 번씩)</small></h3>' + D.XLI.map((c) => {
+      const p = whereIs(c), done = xDone(c);
+      return '<div class="pcard x" style="--c:' + C(c).c + '"><img src="' + img(c + '_n') + '" alt=""><div class="pinfo"><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + C(c).role + '</small><div class="pwhere">' + esc(C(c).tip) + '</div><div class="pwhere">지금: ' + (p ? D.places[p].n : '안 보여') + '</div></div>' +
+        '<button class="btn ghost" data-go="' + c + '"' + (!p || done ? ' disabled' : '') + '>' + (done ? '수다 떨었어' : '말 걸기') + '</button></div>';
+    }).join('') : ''));
+    setTab(curTab);
+    $('#mRest').innerHTML = G.slot === 2 ? '🛏️ 내 방에서 자기 <small>(다음 날로)</small>' : '🛏️ 내 방에서 쉬기 <small>(' + D.SLOTS[G.slot + 1] + '까지)</small>';
+    $('#mRest').hidden = fest;
+  }
+  function setTab(t) {
+    curTab = t;
+    $$('#map .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+    $('#mPlaces').hidden = t !== 'places';
+    $('#mPeople').hidden = t !== 'people';
+  }
+  async function goPlace(p) {
+    if (busy) return;
+    const fest = p === 'festival';
+    const who = fest ? D.LI : peopleAt(p), xs = fest ? [] : xAt(p);
+    const all = who.concat(xs);
+    if (!all.length) { K.toast(D.places[p].n + '에는 지금 아무도 없어', '', 1800); return; }
+    if (all.length === 1 && !fest) return meet(all[0], p);
+    const box = K.modal('<h2>' + (fest ? D.FEST.e + ' 누구랑 ' + esc(josa(D.FEST.short, '을', '를')) + ' 볼까?' : esc(D.places[p].n) + '에서 누구한테 말 걸까?') + '</h2><div class="pick">' +
+      who.map((c) => '<button class="pickc" data-c="' + c + '"><img src="' + img(c + '_n') + '" alt=""><b>' + C(c).n + '</b><small>' + (R(c).lover ? '💕 연인' : D.STAGES[stageOf(c)].n) + ' · ❤️ ' + R(c).aff + '</small></button>').join('') +
+      xs.map((c) => '<button class="pickc x" data-c="' + c + '"' + (xDone(c) ? ' disabled' : '') + '><img src="' + img(c + '_n') + '" alt=""><b>' + C(c).n + '</b><small>' + (xDone(c) ? '아까 수다 떨었어' : '💬 수다 (시간 안 흘러)') + '</small></button>').join('') +
+      '</div><div class="mbtns"><button class="btn ghost" data-a="x">취소</button></div>', { box: 'pickbox', closeOnBg: true });
+    box.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => {
+      const c = b.dataset.c;
+      K.closeModal();
+      if (fest && R(c).aff < 30 && !R(c).lover) { K.toast(C(c).n + eunneun(C(c).n).slice(C(c).n.length) + ' 다른 사람들이랑 ' + esc(josa(D.FEST.short, '을', '를')) + ' 보기로 했대… (호감도 30 이상이면 같이 가 줘)', 'bad', 4000); return; }
+      meet(c, p);
+    }));
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+  }
+  function goPerson(c) {
+    if (busy) return;
+    const p = whereIs(c);
+    if (!p) { K.toast(C(c).n + eunneun(C(c).n).slice(C(c).n.length) + ' 지금 안 보여', '', 1800); return; }
+    if (p === 'festival' && R(c).aff < 30 && !R(c).lover) { K.toast(C(c).n + eunneun(C(c).n).slice(C(c).n.length) + ' 다른 사람들이랑 ' + esc(josa(D.FEST.short, '을', '를')) + ' 보기로 했대… (호감도 30 이상이면 같이 가 줘)', 'bad', 4000); return; }
+    meet(c, p);
+  }
+  function rest() {
+    if (busy) return;
+    // 밤에 쉬면 마음이 있는 사람이 찾아올 때가 있다
+    if (G.slot === 2) {
+      const cands = D.LI.filter((c) => R(c).aff >= 45 || R(c).lover);
+      const roll = hash(G.id + ':visit:' + G.day) % 100;
+      if (cands.length && roll < 35) {
+        const c = cands.sort((a, b) => R(b).aff - R(a).aff)[roll % Math.min(2, cands.length)];
+        K.toast('똑똑… 누가 방문을 두드려', 'gold', 2200);
+        return meet(c, 'room');
+      }
+    }
+    advance();
+  }
+
+  /* ───────── 만남 ───────── */
+  async function meet(cid, place) {
+    const r = R(cid), x = isX(cid);
+    if (x) {
+      if (xDone(cid)) { K.toast(C(cid).n + eunneun(C(cid).n).slice(C(cid).n.length) + ' 지금 바빠 보여. 다음 시간에 또 말 걸어 봐.', '', 2200); return; }
+      G.xdone[xKey(cid)] = 1;
+    }
+    G.meet = { cid, place, talk: 0, gain: 0, start: r.log.length, turns: [], sugg: [], ended: false, x };
+    r.log.push({ r: 'sys', t: '[' + G.day + '일째 ' + D.SLOTS[G.slot] + ' · ' + D.places[place].n + ']' });
+    r.met++;
+    r.last = G.day;
+    touch();
+    showScene();
+    await turn('greet');
+  }
+  function showScene(resume) {
+    const m = G.meet;
+    if (!m) return showMap();
+    const c = C(m.cid);
+    screen('scene');
+    $('#sBg').style.backgroundImage = 'url(' + img(D.places[m.place].bg) + ')';
+    $('#sWhen').textContent = G.day + '일째 · ' + D.SLOTS[G.slot] + ' · ' + D.places[m.place].n;
+    // 표정 그림 미리 불러오기
+    c.moods.split('').forEach((md) => { const i = new Image(); i.src = img(m.cid + '_' + md); });
+    setMood(m.mood || 'n');
+    renderName();
+    renderLog(true);
+    renderChips();
+    renderInput();
+    if (resume) K.toast('이어서 하자. 지금 ' + c.n + iga(c.n).slice(c.n.length) + '랑 이야기하던 중이었어.', '', 2500);
+  }
+  // 그림을 받아 오다 실패하면(인터넷이 잠깐 끊기거나 사이트를 다시 올리는 중) 두 번 더 받아 오고, 그래도 안 되면 기본 얼굴
+  function retryPortrait() {
+    const el = $('#sChar');
+    el.addEventListener('load', () => { el.dataset.retry = '0'; });
+    el.addEventListener('error', () => {
+      const m = G && G.meet;
+      if (!m) return;
+      const n = +(el.dataset.retry || 0);
+      if (n >= 3) return;
+      el.dataset.retry = String(n + 1);
+      setTimeout(() => {
+        if (!G || G.meet !== m) return;
+        let src = img(m.cid + '_' + (n >= 2 ? 'n' : m.mood || 'n'));
+        if (!/^(blob|data):/.test(src)) src += (src.includes('?') ? '&' : '?') + 'r=' + Date.now();
+        el.src = src;
+      }, 600 * (n + 1));
+    });
+    // 대화 속 📸 그림도
+    $('#sLog').addEventListener('error', (e) => {
+      const im = e.target;
+      if (!im || im.tagName !== 'IMG' || !im.dataset.cgv || !G || !G.meet) return;
+      const n = +(im.dataset.retry || 0), ent = R(G.meet.cid).log[+im.dataset.cgv];
+      if (n >= 2 || !ent || !ent.k || !window.WORLD) return;
+      im.dataset.retry = String(n + 1);
+      setTimeout(() => window.WORLD.reload(ent.w, ent.k).then((u) => { if (im.isConnected) im.src = u; }).catch(() => { }), 800 * (n + 1));
+    }, true);
+  }
+  function setMood(md) {
+    const m = G.meet;
+    if (!m) return;
+    m.mood = md;
+    const el = $('#sChar');
+    const src = img(m.cid + '_' + md);
+    if (el.getAttribute('src') !== src) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); el.src = src; }
+    el.alt = C(m.cid).n;
+  }
+  function renderName() {
+    const m = G.meet, c = C(m.cid), r = R(m.cid);
+    $('#sName').innerHTML = '<b style="color:' + c.c + '">' + c.n + '</b> <small>' + c.sp + ' · ' + c.role + '</small><div class="rel">' + (m.x ? '💬 수다 중 · 시간은 안 흘러' : (r.lover ? '💕 연인' : D.STAGES[stageOf(m.cid)].n) + ' · ❤️ <span id="sAff">' + r.aff + '</span>' + heart(m.cid)) + '</div>';
+    const can = canConfess(m.cid);
+    $('#sConfess').hidden = !can;
+  }
+  function canConfess(cid) {
+    if (isX(cid)) return false;
+    const r = R(cid);
+    return !G.lover && !r.lover && stageOf(cid) >= 3 && (r.cool || 0) <= G.day && !(G.meet && G.meet.ended);
+  }
+  function fmtMe(t) {
+    // *행동*은 기울여서
+    return esc(t).replace(/\*([^*]+)\*/g, '<i>$1</i>');
+  }
+  function renderLog(toEnd) {
+    const m = G.meet, cid = m.cid, r = R(cid), c = C(cid);
+    const from = Math.max(0, r.log.length - 80);
+    const html = [];
+    if (from > 0) html.push('<div class="lsys dim">… 더 예전 대화는 📓 기억에 정리돼 있어</div>');
+    for (let i = from; i < r.log.length; i++) {
+      const e = r.log[i];
+      if (e.r === 'sys') html.push('<div class="lsys">' + esc(e.t.replace(/^\[|\]$/g, '')) + '</div>');
+      else if (e.r === 'me') html.push('<div class="lme" data-i="' + i + '"><div class="bub">' + fmtMe(e.t) + '</div><button class="pin" data-pin="' + i + '" title="고정 메모로">📌</button></div>');
+      else if (e.r === 'act') html.push('<div class="lact" data-i="' + i + '">' + esc(e.t) + '</div>');
+      else if (e.r === 'npc') html.push('<div class="lnpc" data-i="' + i + '" style="--c:' + c.c + '"><span class="who">' + c.n + '</span><div class="bub">' + esc(e.t) + '</div><button class="pin" data-pin="' + i + '" title="고정 메모로">📌</button></div>');
+      else if (e.r === 'note') html.push('<div class="lnote ' + (e.k || '') + '">' + esc(e.t) + '</div>');
+      else if (e.r === 'cg') html.push(cgHtml(e, i));
+    }
+    if (busy && G.meet) html.push('<div class="ltyping"><span></span><span></span><span></span> ' + esc(c.n) + iga(c.n).slice(c.n.length) + ' 생각하는 중…</div>');
+    const box = $('#sLog');
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.innerHTML = html.join('');
+    if (toEnd || atEnd) box.scrollTop = box.scrollHeight;
+  }
+  function renderChips() {
+    const m = G.meet;
+    const list = m && !m.ended && !busy ? m.sugg || [] : [];
+    $('#sChips').innerHTML = list.map((s, i) => '<button class="chip" data-s="' + i + '">' + fmtMe(s) + '</button>').join('');
+  }
+  // 입력칸이 비었을 때 '▶ 이어서'로 이야기를 진행할 수 있는지 (연애 상대와 대화 중, 고백 쓰는 중이 아닐 때)
+  const canCont = () => !!(G && G.meet && !G.meet.x && !G.meet.ended && !confessMode);
+  function sendLabel() {
+    if (busy) return;
+    const empty = !$('#sInput').value.trim();
+    $('#sSend').textContent = empty && canCont() ? '▶ 이어서' : '보내기';
+    $('#sSend').title = empty && canCont() ? '말 없이 이야기를 이어서 진행해' : '';
+  }
+  function renderInput() {
+    const m = G.meet;
+    const done = !m || m.ended;
+    const left = m ? (m.x ? D.XTALK_MAX : D.TALK_MAX) - m.talk : 0;
+    $('#sInput').disabled = done || busy;
+    $('#sAct').disabled = done || busy;
+    $('#sSend').textContent = busy ? '멈추기' : '보내기';
+    sendLabel();
+    $('#sSend').classList.toggle('stop', busy);
+    $('#sSend').disabled = done && !busy;
+    $('#sRetry').disabled = busy || !m || !m.turns.length;
+    $('#sUndo').disabled = busy || !m || !m.turns.some((t) => t.mode !== 'greet');
+    $('#sLeft').innerHTML = done ? '<b class="gold-t">대화 끝! 위의 🚪를 눌러 줘</b>' : (m && m.x ? '남은 수다 <b>' + left + '</b>번 · 시간 안 흘러' : '남은 대화 <b>' + left + '</b>번' + (m && m.gain ? ' · 이번에 ❤️ ' + (m.gain > 0 ? '+' : '') + m.gain : ''));
+    $('#sInput').placeholder = confessMode ? '💌 고백할 말을 써 줘 (진심을 담아서)' : actMode ? '🎭 행동을 써 줘 (예: 머리를 쓰다듬는다)' : (canCont() ? '하고 싶은 말 · 비우면 이어서 진행' : '하고 싶은 말을 써 줘');
+    $('#sAct').setAttribute('aria-pressed', actMode ? 'true' : 'false');
+    $('#sAct').classList.toggle('on', actMode);
+    $('#scene').classList.toggle('confess', confessMode);
+    $('#sLeave').classList.toggle('glow', done);
+    const shot = $('#sShot');
+    shot.hidden = !m || !!m.x || !sceneOn();
+    shot.disabled = busy || sceneBusy > 0;
+    shot.textContent = sceneBusy > 0 ? '📸 그리는 중…' : '📸 그림';
+  }
+  function setBusy(on, label) {
+    busy = on;
+    if (G && G.meet && !$('#scene').hidden) {
+      renderLog();
+      renderChips();
+      renderInput();
+      if (on && label) { const t = $('#sLog .ltyping'); if (t) t.lastChild.textContent = ' ' + label; }
+    }
+  }
+  function fx(text, cls) {
+    const el = document.createElement('div');
+    el.className = 'pop ' + (cls || '');
+    el.textContent = text;
+    $('#sFx').appendChild(el);
+    setTimeout(() => el.remove(), 1800);
+  }
+  function addPin(cid, t, auto) {
+    const r = R(cid);
+    t = String(t || '').trim().slice(0, 200);
+    if (!t || r.pins.some((p) => p.t === t)) return false;
+    r.pins.push({ id: newId(), t: '[' + G.day + '일째] ' + t.replace(/^\[\d+일째\]\s*/, ''), auto: !!auto });
+    while (r.pins.length > PINS_MAX) { const i = r.pins.findIndex((p) => p.auto); r.pins.splice(i >= 0 ? i : 0, 1); }
+    return true;
+  }
+  function addRumor(t) {
+    t = String(t || '').trim().slice(0, 160);
+    if (!t) return;
+    G.rumors.push({ d: G.day, t });
+    while (G.rumors.length > RUMORS_MAX) G.rumors.shift();
+  }
+
+  /* 한 차례: (해솔 입력 →) AI 대답 */
+  async function turn(mode, input) {
+    if (busy || !G.meet) return;
+    const m = G.meet, cid = m.cid, r = R(cid), c = C(cid);
+    const rec = { mode, input: input || '', logLen: r.log.length, aff: r.aff, gain: m.gain, dayGain: G.gainDay[cid] || 0, pins: r.pins.length, rumors: G.rumors.length, talk: m.talk, sugg: m.sugg, mood: m.mood, lover: G.lover, cool: r.cool, scenes: m.scenes || 0 };
+    let ok = false, confessOk = false;
+    if (mode !== 'greet' && mode !== 'cont') {
+      r.log.push({ r: 'me', t: input });
+      m.talk++;
+      if (mode === 'say' && m.talk >= (m.x ? D.XTALK_MAX : D.TALK_MAX)) mode = 'last';
+    }
+    if (mode === 'confess') confessOk = r.aff >= (m.place === 'festival' ? D.CONFESS_OK - 5 : D.CONFESS_OK);
+    ctrl = new AbortController();
+    setBusy(true);
+    try {
+      await ensureMemory(cid);
+      setBusy(true);
+      const res = await aiFit(() => buildPrompt(cid, mode, { ok: confessOk }), { tok: (LEN[G.ai.len] || LEN.mid).tok });
+      const p = parseReply(res.text, cid);
+      if (!p.parts.length) throw new Error(c.n + '의 대답을 못 알아들었어. ↻ 다시를 눌러 줘.');
+      p.parts.forEach((x) => r.log.push(x));
+      setMood(p.mood);
+      // 호감도 (만남당·하루당 오를 수 있는 양이 정해져 있어)
+      let d = mode === 'greet' || mode === 'cont' || m.x ? 0 : p.delta;
+      if (mode === 'confess') d = confessOk ? Math.max(d, 3) : -5;
+      // 연인이면 스킨십 행동으로는 호감도가 안 깎임 (AI가 깎아도 0으로)
+      if (d < 0 && (r.lover || r.aff >= loveAff()) && mode === 'say' && isSkin(input)) d = 0;
+      if (d > 0) d = Math.max(0, Math.min(d, D.GAIN_MEET - m.gain, D.GAIN_DAY - (G.gainDay[cid] || 0)));
+      if (d) {
+        r.aff = Math.max(0, r.aff + d); // 100을 넘어서도 오름
+        m.gain += d;
+        G.gainDay[cid] = (G.gainDay[cid] || 0) + d;
+        r.log.push({ r: 'note', k: d > 0 ? 'up' : 'down', t: (d > 0 ? '❤️ +' + d : '💔 ' + d) + (p.why ? ' · ' + p.why : '') });
+        fx(d > 0 ? '❤️ +' + d : '💔 ' + d, d > 0 ? 'up' : 'down');
+      } else if (!m.x && mode !== 'greet' && mode !== 'cont' && p.delta > 0) {
+        r.log.push({ r: 'note', k: 'cap', t: '❤️ 오늘은 마음이 더 오르지 않아 (만남당 +' + D.GAIN_MEET + ', 하루 +' + D.GAIN_DAY + '까지)' });
+      }
+      if (p.pin && addPin(cid, p.pin, true)) r.log.push({ r: 'note', k: 'pin', t: '📌 기억했어: ' + p.pin });
+      if (p.rumor) addRumor(p.rumor);
+      if (p.scene && !m.x && mode !== 'greet' && mode !== 'confess' && (m.scenes || 0) < SCENE_AUTO) { m.scenes = (m.scenes || 0) + 1; queueScene(cid, p.scene, 'auto'); }
+      m.sugg = p.sugg;
+      if (mode === 'confess') {
+        if (confessOk) {
+          r.lover = true;
+          G.lover = cid;
+          r.aff = Math.max(r.aff, D.CONFESS_OK);
+          addPin(cid, josa(ME(), '과', '와') + ' ' + c.n + iga(c.n).slice(c.n.length) + ' 서로 고백하고 사귀기 시작했어.', false);
+          addRumor(iga(ME()) + ' ' + c.n + '에게 고백했대! 둘이 사귄대!');
+          queueScene(cid, '고백을 받아 준 순간' + (p.scene ? ' — ' + p.scene : ''), 'confess');
+          if (D.ART) endingText(cid);
+        } else {
+          r.cool = G.day + D.CONFESS_COOL;
+          addPin(cid, iga(ME()) + ' 고백했지만, ' + c.n + eunneun(c.n).slice(c.n.length) + ' 아직 마음의 준비가 안 됐다며 미뤘어.', false);
+        }
+        confessMode = false;
+      }
+      if (p.end || mode === 'last' || m.talk >= (m.x ? D.XTALK_MAX : D.TALK_MAX)) m.ended = true;
+      m.turns.push(rec);
+      ok = true;
+      touch();
+    } catch (e) {
+      // 실패하면 원래대로
+      r.log.length = rec.logLen;
+      m.talk = rec.talk;
+      if (e.name !== 'AbortError') K.toast(esc(e.message), 'bad', 6000);
+      else K.toast('멈췄어.', '', 1500);
+      if (input && mode !== 'greet') { $('#sInput').value = input.replace(/^\*(.*)\*$/s, (_, a) => (actMode ? a : '*' + a + '*')); autoGrow(); }
+      if (mode === 'confess') confessMode = true;
+    } finally {
+      ctrl = null;
+      setBusy(false);
+      renderName();
+      renderLog(true);
+      renderChips();
+      renderInput();
+      if (ok && mode === 'confess' && confessOk) setTimeout(() => celebrate(cid), 1200);
+      else if (ok && m.ended) setTimeout(() => K.toast(c.n + iga(c.n).slice(c.n.length) + ' 이야기를 마쳤어. 🚪 자리 뜨기를 눌러 줘', '', 3000), 400);
+    }
+    return ok;
+  }
+  function send(text) {
+    if (busy) { if (ctrl) ctrl.abort(); return; }
+    const m = G.meet;
+    if (!m || m.ended) return;
+    let t = (text != null ? text : $('#sInput').value).trim();
+    if (!t) {
+      if (canCont()) return turn('cont');
+      $('#sInput').focus();
+      return;
+    }
+    if (t.length > 600) t = t.slice(0, 600);
+    if (text == null) { $('#sInput').value = ''; autoGrow(); }
+    if (confessMode) return turn('confess', t);
+    if (actMode && text == null && !/^\*.*\*$/s.test(t)) t = '*' + t.replace(/^\*+|\*+$/g, '') + '*';
+    else if (!/^\*.*\*$/s.test(t) && looksLikeAction(t)) {
+      t = '*' + t + '*';
+      if (!actHint) { actHint = true; K.toast('🎭 행동을 쓴 문장이라 행동으로 넣었어', '', 2200); }
+    }
+    return turn('say', t);
+  }
+  // 스킨십 행동인지 (별표 속 행동만 봄). 때리기·밀치기처럼 아프게 하는 건 빼
+  const SKIN_RE = /(안아|안는|안고|안긴|안겨|안기|껴안|끌어안|포옹|허그|키스|입맞|뽀뽀|손을\s*(꼭\s*)?잡|손잡|깍지|쓰다듬|쓰담|토닥|기대|기댄|팔짱|볼을|볼에|이마에|코를|비비|부비|머리를|귀를|꼬리를|손등|업어|업는|무릎|팔베개|어루만|감싸)/;
+  const HURT_RE = /(때리|때린|때려|밀치|밀쳐|떠밀|걷어차|발로\s*차|꼬집|할퀴|뺨|주먹|넘어뜨|목을\s*조|세게\s*친|머리를\s*친)/;
+  function isSkin(t) {
+    const acts = (String(t || '').match(/\*[^*]+\*/g) || []).join(' ');
+    return !!acts && SKIN_RE.test(acts) && !HURT_RE.test(acts);
+  }
+  // "도윤을 밀어서 넘어뜨린다", "도윤의 귀를 만져줘"처럼 인물을 이름으로 가리키며 행동을 쓴 문장인지
+  let actHint = false;
+  function looksLikeAction(t) {
+    if (/[?？"“”「」『』]/.test(t)) return false; // 묻는 말이나 따옴표가 있으면 말로 둠
+    const body = t.replace(/[\s.!~…ㅋㅎ♡♥]+$/u, '');
+    const names = ALL().map((c) => C(c).n).filter(Boolean).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!names.length || !new RegExp('(' + names.join('|') + ')이?(을|를|의|에게|한테|와|과|랑|이랑|에)').test(body)) return false;
+    if (/(해\s?줘|줘요?|주기|하기|기|함)$/.test(body)) return true; // 시키듯 쓴 말투
+    const ch = body.charCodeAt(body.length - 2), last = body.slice(-1);
+    if (last !== '다') return false;
+    if (body.slice(-2, -1) === '는') return true; // 먹는다, 잡는다
+    return ch >= 0xac00 && ch <= 0xd7a3 && (ch - 0xac00) % 28 === 4; // 받침 ㄴ + 다: 넘어뜨린다, 안아 준다, 한다
+  }
+  function undoTurn() {
+    const m = G.meet;
+    if (busy || !m) return;
+    // 마지막 '해솔 차례'를 통째로 없던 일로
+    let k = m.turns.length - 1;
+    while (k >= 0 && m.turns[k].mode === 'greet') k--;
+    if (k < 0) { K.toast('되돌릴 대화가 없어.', '', 1800); return; }
+    const rec = m.turns[k];
+    restore(rec);
+    m.turns.length = k;
+    $('#sInput').value = rec.input.replace(/^\*(.*)\*$/s, '*$1*');
+    autoGrow();
+    renderName();
+    renderLog(true);
+    renderChips();
+    renderInput();
+    touch();
+  }
+  function restore(rec) {
+    const m = G.meet, cid = m.cid, r = R(cid);
+    r.log.length = Math.min(r.log.length, rec.logLen);
+    r.aff = rec.aff;
+    m.gain = rec.gain;
+    G.gainDay[cid] = rec.dayGain;
+    r.pins.length = Math.min(r.pins.length, rec.pins);
+    G.rumors.length = Math.min(G.rumors.length, rec.rumors);
+    m.talk = rec.talk;
+    m.sugg = rec.sugg;
+    m.ended = false;
+    if (rec.mood) setMood(rec.mood);
+    if (G.lover !== rec.lover) { if (G.lover) R(G.lover).lover = false; G.lover = rec.lover; }
+    r.cool = rec.cool;
+    m.scenes = rec.scenes || 0;
+  }
+  async function retryTurn() {
+    const m = G.meet;
+    if (busy || !m || !m.turns.length) return;
+    const rec = m.turns.pop();
+    restore(rec);
+    if (rec.mode === 'confess') confessMode = true;
+    renderLog(true);
+    await turn(rec.mode === 'last' ? 'say' : rec.mode, rec.input || undefined);
+  }
+  function leave() {
+    if (busy) return;
+    const m = G.meet;
+    if (!m) return showMap();
+    const c = C(m.cid);
+    confessMode = false;
+    actMode = false;
+    if (m.x) { G.meet = null; touch(); return showMap(); } // 조연 수다는 시간이 안 흐른다
+    if (m.gain) K.toast(c.n + ' ' + (m.gain > 0 ? '❤️ +' : '💔 ') + m.gain, m.gain > 0 ? 'good' : 'bad', 2200);
+    advance();
+  }
+  function confess() {
+    const m = G.meet;
+    if (!m || busy || !canConfess(m.cid)) return;
+    const c = C(m.cid);
+    K.confirm('💌 <b>' + c.n + '</b>에게 고백할까?<br><small class="dim">아래 칸에 고백할 말을 쓰면 돼. 마음이 충분히 쌓이지 않았으면 미뤄질 수도 있고, 그러면 사흘 동안은 다시 못 해.' + (m.place === 'festival' ? '<br>' + D.FEST.e + ' ' + esc(D.FEST.short) + ' 밤이라 조금 더 잘 받아들여져.' : '') + '</small>', '고백할래', '아직').then((y) => {
+      if (!y) return;
+      confessMode = true;
+      actMode = false;
+      renderInput();
+      $('#sInput').focus();
+    });
+  }
+
+  /* ───────── 📸 특별 장면 (그록이 프롬프트 → 노벨AI가 그림) ───────── */
+  let sceneBusy = 0;
+  function sceneOn() { return !!(window.WORLD && G && G.ai && G.ai.scenes !== false && pass); }
+  const sceneStore = (g) => (g.world ? g.world.id : g.id);
+  async function meRefFor(g) {
+    try {
+      if (g.world) return g.world.me.ref ? { blob: await window.WORLD.artBlob(g.world.id, g.world.me.ref), tag: 'me:' + g.world.me.ref } : null;
+      return g.ai.meRef ? { blob: await window.WORLD.artBlob(g.id, g.ai.meRef), tag: 'me:' + g.ai.meRef } : null;
+    } catch (e) { return null; }
+  }
+  async function refFor(g, cid) {
+    if (g.world) {
+      const c = g.world.chars.find((x) => x.id === cid);
+      const k = (c && c.ref) || g.world.art[cid + '_raw'];
+      return k ? { blob: await window.WORLD.artBlob(g.world.id, k), tag: 'scene:' + k } : null;
+    }
+    const res = await fetch(img(cid + '_n')).catch(() => null);
+    return res && res.ok ? { blob: await res.blob(), tag: 'scene:' + cid } : null;
+  }
+  function placeTags(g, pid) {
+    if (!g.world) return '';
+    if (pid === 'room') return (g.world.room || {}).tags || '';
+    if (pid === 'festival') return g.world.fest.tags || '';
+    return (g.world.places.find((p) => p.id === pid) || {}).tags || '';
+  }
+  function cgHtml(e, i) {
+    let inner;
+    if (e.st === 'ok' && e.k) {
+      const u = window.WORLD ? window.WORLD.sceneUrl(e.w, e.k, () => { if (G && G.meet && !$('#scene').hidden) renderLog(); }) : null;
+      inner = u ? '<img src="' + u + '" alt="" data-cgv="' + i + '">' : '<span class="ph"><i class="spin"></i></span>';
+    } else if (e.st === 'fail') inner = '<span class="ph">⚠️ 그림을 못 그렸어<br><small>' + esc(e.err || '') + '</small><br><button type="button" class="mini" data-cgre="' + i + '">↻ 다시 그리기</button></span>';
+    else inner = '<span class="ph"><i class="spin"></i><br>📸 그리는 중…</span>';
+    return '<div class="lcg' + (e.p ? ' tall' : '') + '"><div class="cgbox">' + inner + '</div>' + (e.t ? '<small>📸 ' + esc(e.t) + '</small>' : '') + '</div>';
+  }
+  // 대화 기록 끝에 그림 칸을 만들고 뒤에서 그린다 (그동안 대화는 계속할 수 있어)
+  function queueScene(cid, note, why) {
+    if (!sceneOn()) return;
+    const ent = { r: 'cg', id: newId(), st: 'wait', t: note || '', note: note || '', why, d: G.day, place: G.meet ? G.meet.place : 'room', slot: G.slot };
+    R(cid).log.push(ent);
+    touch();
+    runScene(cid, ent);
+  }
+  // 그록·노벨AI에 넘길 장면 정보 (대화 기록 속 그 자리 앞의 대화를 같이 넘김)
+  async function sceneCall(g, cid, ent, extra) {
+    const r = g.rel[cid], c = C(cid);
+    const idx = ent ? r.log.indexOf(ent) : -1;
+    const recent = r.log.slice(Math.max(0, (idx < 0 ? r.log.length : idx) - 16), idx < 0 ? undefined : idx).map((e) => lineOf(cid, e)).filter(Boolean).slice(-14);
+    const pid = (ent && ent.place) || (extra && extra.place) || 'room';
+    const P = D.places[pid] || D.places.room;
+    const wc = g.world && g.world.chars.find((x) => x.id === cid);
+    const ref = await refFor(g, cid), mref = await meRefFor(g);
+    return window.WORLD.makeScene(Object.assign({
+      meRef: mref && mref.blob, meRefTag: mref && mref.tag,
+      w: sceneStore(g), model: g.world ? g.world.model : (g.ai.imgModel || ''), furry: g.world ? g.world.furry : true,
+      ref: ref && ref.blob, refTag: ref && ref.tag,
+      world: D.WORLD, time: D.SLOTS[ent ? ent.slot : (extra && extra.slot) || 0] || '', place: { name: P.n, about: P.d, tags: placeTags(g, pid) },
+      partner: { name: c.n, gender: wc ? wc.gender : c.g === 'male' ? '1boy' : c.g === 'female' ? '1girl' : '', tags: wc ? wc.tags || '' : '', look: wc ? wc.look || '' : String(c.sheet || '').split('\n')[0], own_tags: !!(wc && wc.utags) },
+      me: meLook(g),
+      stage: r.lover ? '연인' : D.STAGES[D.stageOf(r.aff, r.lover)].n, recent, note: (ent && ent.note) || '',
+    }, extra || {}));
+  }
+  // 특별 장면에 나도 나올 때 쓰는 내 생김새: 설정의 '내 생김새' → 세계에서 적은 생김새 → 기본
+  function meLook(g) {
+    const own = String((g.ai && g.ai.meLook) || '').trim();
+    return {
+      name: ME(), has_reference_picture: !!(g.world ? g.world.me.ref : g.ai.meRef),
+      gender: own ? '' : g.world ? g.world.me.gender || '' : '',
+      tags: own ? '' : g.world ? g.world.me.tags || '' : '',
+      look: own || (g.world ? g.world.me.look : '') || (D.ME && D.ME.look) || '',
+      own_tags: !own && !!(g.world && g.world.me.utags),
+    };
+  }
+  async function runScene(cid, ent) {
+    const g = G, r = g.rel[cid], c = C(cid);
+    ent.st = 'wait';
+    sceneBusy++;
+    if (G === g && G.meet) renderInput();
+    try {
+      const res = await sceneCall(g, cid, ent);
+      ent.st = 'ok';
+      ent.k = res.k;
+      ent.w = sceneStore(g);
+      ent.p = res.portrait ? 1 : 0;
+      ent.pr = res.pr;
+      if (res.cap) ent.t = res.cap;
+      if (!r.log.includes(ent)) { window.WORLD.dropScene(ent.w, res.k); return; } // 그리는 동안 되돌린 장면은 버림
+      g.album.push({ w: ent.w, k: res.k, cap: ent.t || c.n, cid, d: ent.d, p: ent.p, id: ent.id, pr: res.pr });
+      if (ent.why === 'confess') r.endCg = { w: ent.w, k: res.k };
+      K.toast('📸 ' + esc(c.n) + ' 그림이 나왔어', 'good', 2200);
+    } catch (e) {
+      ent.st = 'fail';
+      ent.err = String(e && e.message || e).slice(0, 120);
+      if (e.name !== 'AbortError') K.toast('📸 그림을 못 그렸어: ' + esc(ent.err), 'bad', 5000);
+    } finally {
+      sceneBusy = Math.max(0, sceneBusy - 1);
+      if (G === g) {
+        touch();
+        if (G.meet && G.meet.cid === cid && !$('#scene').hidden) renderLog();
+        if (G.meet) renderInput();
+        if (!$('#map').hidden) $('#mAlbum').hidden = !G.album.length;
+        if (ent.why === 'confess' && !$('#ending').hidden && lastEnding && lastEnding.cid === cid) showEnding(cid, lastEnding.final);
+      }
+    }
+  }
+  // 그림 창에서 "이렇게 다시 그려 줘" → 그록이 요청대로 프롬프트를 다시 쓰고 노벨AI가 새로 그림 (원래 그림은 앨범에 남음)
+  async function redrawScene(rec, ask, strength) {
+    const g = G, cid = rec.cid, r = g.rel[cid], c = C(cid);
+    if (!r || !c) return;
+    if (sceneBusy) { K.toast('다른 그림을 그리는 중이야. 조금만 기다려 줘', '', 2200); return; }
+    const ent = r.log.find((e) => e.r === 'cg' && ((rec.id && e.id === rec.id) || e.k === rec.k)) || null;
+    sceneBusy++;
+    if (G.meet) renderInput();
+    if (ent && G.meet && G.meet.cid === cid) { ent.st = 'wait'; renderLog(); }
+    K.toast('📸 다시 그리는 중… 다 되면 보여 줄게', '', 2500);
+    try {
+      const extra = { prev: rec.pr || null, note: (ent && ent.note) || rec.cap || '', strength };
+      if (ask) extra.ask = ask;
+      else { extra.reuse = rec.pr; extra.cap = rec.cap; } // 같은 프롬프트로 다시 뽑기 (그록 안 부름)
+      const res = await sceneCall(g, cid, ent, extra);
+      const nrec = { w: sceneStore(g), k: res.k, cap: res.cap || rec.cap || c.n, cid, d: rec.d || g.day, p: res.portrait ? 1 : 0, id: rec.id || (ent && ent.id) || '', pr: res.pr, ask: ask || rec.ask || '' };
+      g.album.push(nrec);
+      if (ent) Object.assign(ent, { st: 'ok', k: nrec.k, w: nrec.w, p: nrec.p, t: nrec.cap, pr: nrec.pr });
+      if (G === g) {
+        touch();
+        if (!document.querySelector('#modal.on')) viewPic(nrec, { album: g.album.length - 1 });
+        else K.toast('📸 다시 그렸어! 앨범에서 볼 수 있어', 'good', 2500);
+      }
+    } catch (e) {
+      if (ent && ent.k) ent.st = 'ok';
+      if (e.name !== 'AbortError') K.toast('📸 다시 못 그렸어: ' + esc(String(e && e.message || e).slice(0, 120)), 'bad', 5000);
+    } finally {
+      sceneBusy = Math.max(0, sceneBusy - 1);
+      if (G === g) {
+        if (G.meet && G.meet.cid === cid && !$('#scene').hidden) renderLog();
+        if (G.meet) renderInput();
+      }
+    }
+  }
+  function shot() {
+    const m = G && G.meet;
+    if (!m || m.x || busy || sceneBusy) return;
+    queueScene(m.cid, '', 'manual');
+    renderLog(true);
+  }
+  function viewPic(rec, from) {
+    from = from || {};
+    const u = window.WORLD.sceneUrl(rec.w, rec.k) || '';
+    const pr = rec.pr;
+    const row = (t, v) => (v ? '<dt>' + t + '</dt><dd>' + esc(v) + '</dd>' : '');
+    const box = K.modal('<div class="gbig wide pic"><img src="' + (u || window.WORLD.BLANK) + '" alt=""></div>' + (rec.cap ? '<p class="mtext">📸 ' + esc(rec.cap) + '</p>' : '') +
+      (pr ? '<details class="prv"><summary>📝 그록이 쓴 프롬프트</summary><dl>' +
+        row('구도', (pr.orient === 'portrait' ? '세로' : '가로') + ' · ' + (pr.both ? '둘 다 나옴' : '상대만') + ' · 참조 ' + (pr.refs || 1) + '장 · 세기 ' + (+(pr.strength || 1)).toFixed(2)) +
+        (rec.ask ? row('내 요청', rec.ask) : '') + row('배경·동작', pr.base) + row(C(rec.cid) ? C(rec.cid).n : '상대', pr.partner) + row((C(rec.cid) ? C(rec.cid).n : '상대') + ' 빼기', pr.partnerNeg) + row(ME(), pr.me) + row(ME() + ' 빼기', pr.meNeg) + row('빼기', pr.negative) +
+        '</dl></details>' : '<p class="dim small">이 그림은 프롬프트 기록이 없어 (기능이 생기기 전 그림).</p>') +
+      (C(rec.cid) ? '<div class="redraw"><textarea id="rdAsk" rows="2" maxlength="300" placeholder="어떻게 다시 그릴까? 예: 내가 ' + esc(josa(C(rec.cid).n, '을', '를')) + ' 밀어서 넘어뜨리는 장면"></textarea>' +
+        '<label class="rng">참조 세기 <b id="rdStv">' + (pr && pr.strength ? (+pr.strength).toFixed(2) : '0.60') + '</b><input id="rdSt" type="range" min="0.3" max="1" step="0.05" value="' + (pr && pr.strength ? pr.strength : 0.6) + '"><small>낮을수록 자세·구도가 자유롭고, 높을수록 ' + esc(C(rec.cid).n) + ' 얼굴을 더 닮아</small></label>' +
+        '<button class="btn" data-a="redo">🔄 다시 그리기</button><p class="hint">요청을 적으면 그록이 그대로 프롬프트를 다시 써. 비워 두면 같은 프롬프트로 다시 뽑아. 한 번에 5 Anlas고, 지금 그림은 앨범에 남아.</p></div>' : '') +
+      '<div class="mbtns"><a class="btn ghost" data-a="dl" download="' + esc(String(rec.cap || 'scene').replace(/[\\/:*?"<>|]+/g, '')) + '.webp" href="' + (u || '#') + '">⬇️ 저장</a>' +
+      (from.album != null ? '<button class="btn ghost" data-a="del">🗑️ 앨범에서 빼기</button>' : '') + '<button class="btn main" data-a="x">닫기</button></div>', { box: 'wide', closeOnBg: true });
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+    if (!u) window.WORLD.ensure(rec.w, rec.k).then((x) => { const im = box.querySelector('img'); if (im) im.src = x; const a = box.querySelector('[data-a=dl]'); if (a) a.href = x; }).catch(() => { });
+    const redo = box.querySelector('[data-a=redo]');
+    const st = box.querySelector('#rdSt');
+    if (st) st.oninput = () => (box.querySelector('#rdStv').textContent = (+st.value).toFixed(2));
+    if (redo) redo.onclick = () => {
+      const ask = box.querySelector('#rdAsk').value.trim();
+      if (!ask && !pr) { K.toast('어떻게 다시 그릴지 적어 줘', '', 2000); box.querySelector('#rdAsk').focus(); return; }
+      K.closeModal();
+      redrawScene(rec, ask, st ? +st.value : 0.6);
+    };
+    const del = box.querySelector('[data-a=del]');
+    if (del) del.onclick = () => {
+      const i = G.album.indexOf(rec);
+      if (i >= 0) G.album.splice(i, 1);
+      touch();
+      K.closeModal();
+      if (!$('#map').hidden) $('#mAlbum').hidden = !G.album.length;
+      K.toast('앨범에서 뺐어', '', 1500);
+    };
+  }
+  function albumModal() {
+    const list = (G.album || []).slice().reverse();
+    const box = K.modal('<h2>🖼️ 앨범 <small class="dim">' + list.length + '장</small></h2>' + (list.length ? '<div class="album">' + list.map((a, i) => '<button type="button" class="ath' + (a.p ? ' tall' : '') + '" data-al="' + i + '"><img alt="" data-w="' + esc(a.w) + '" data-k="' + esc(a.k) + '"><small>' + esc(a.d + '일째 · ' + a.cap) + '</small></button>').join('') + '</div>' : '<p class="dim">아직 그림이 없어. 특별한 순간이 오면 📸 그림이 그려져.</p>') +
+      '<div class="mbtns"><button class="btn main" data-a="x">닫기</button></div>', { box: 'wide', closeOnBg: true });
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+    box.querySelectorAll('img[data-k]').forEach((im) => {
+      const u = window.WORLD.sceneUrl(im.dataset.w, im.dataset.k, (x) => (im.src = x));
+      if (u) im.src = u;
+    });
+    box.querySelectorAll('[data-al]').forEach((b) => (b.onclick = () => { const a = list[+b.dataset.al]; K.closeModal(); viewPic(a, { album: G.album.indexOf(a) }); }));
+  }
+  // 나만의 세계: 고백이 이루어지면 엔딩 제목·한 줄을 AI가 써 줘
+  async function endingText(cid) {
+    const c = C(cid), r = R(cid), g = G;
+    try {
+      const sys = '너는 연애 시뮬레이션 게임의 엔딩 문구를 쓰는 작가야. 요청한 형식만 써. 한국어로만 써.';
+      const lines = r.log.slice(-14).map((e) => lineOf(cid, e)).filter(Boolean).join('\n');
+      const user = '[세계]\n' + String(D.WORLD).slice(0, 800) + '\n\n[인물] ' + c.n + '\n' + String(c.sheet).slice(0, 600) + '\n\n[고백 장면]\n' + lines + '\n\n' +
+        josa(ME(), '과', '와') + ' ' + c.n + '의 연애 엔딩에 쓸 제목과 한 줄을 써 줘. 둘의 이야기와 성격이 묻어나게, 담백하고 여운 있게.\n[출력 형식]\n제목: (12자 안)\n한 줄: (45자 안, ' + ME() + '의 시점)';
+      const res = await ai(sys, user, { tok: 300, temp: 0.8 });
+      const t = (res.text.match(/제목\s*[:：]\s*(.+)/) || [])[1], d = (res.text.match(/한\s*줄\s*[:：]\s*(.+)/) || [])[1];
+      if (t) r.endT = t.replace(/["「」『』*]/g, '').trim().slice(0, 30);
+      if (d) r.endD = d.replace(/^["「]|["」]$/g, '').trim().slice(0, 90);
+      if (G === g) {
+        touch();
+        if (!$('#ending').hidden && lastEnding && lastEnding.cid === cid) showEnding(cid, lastEnding.final);
+      }
+    } catch (e) { }
+  }
+
+  /* ───────── 🌍 나만의 세계 잇기 (world.js와 주고받는 것) ───────── */
+  async function loadArt(W) {
+    const box = K.modal('<h2>🎨 그림 불러오는 중…</h2><div class="gbar"><i id="laBar"></i></div><p class="dim" id="laTxt"></p>', { box: 'small' });
+    try {
+      await window.WORLD.load(W, (d, n) => { const b = box.querySelector('#laBar'), t = box.querySelector('#laTxt'); if (b) b.style.width = Math.round((d / Math.max(1, n)) * 100) + '%'; if (t) t.textContent = d + ' / ' + n; });
+    } finally { K.closeModal(); }
+  }
+  async function createWorld(W) {
+    useWorld(W);
+    G = newGame();
+    G.world = W;
+    st.set('ab_last', G.id, true);
+    dirty = true;
+    await flush();
+  }
+  function freshStart() {
+    const rel = {};
+    ALL().forEach((c) => (rel[c] = relInit(c)));
+    Object.assign(G, { rel, day: 1, slot: 0, meet: null, rumors: [], lover: null, free: false, finished: false, xdone: {} });
+  }
+  // 그림을 다 그리고 '게임 시작'을 누르면 (세계를 만든 그 저장으로)
+  function startWorld(W) {
+    useWorld(W);
+    if (!G || G.world !== W) { G = newGame(); G.world = W; }
+    else freshStart(); // 일정·처음 호감도가 세계 정리 뒤에 정해져서 새로 맞춤
+    startDay();
+    st.set('ab_last', G.id, true);
+    dirty = true;
+    flush();
+    showPrologue(() => { showMap(); K.toast('☀️ 1일째 아침. 누구부터 만나 볼까?', 'gold', 3000); });
+  }
+  // 같은 세계로 새 저장
+  function startWorldGame(W) {
+    useWorld(W);
+    G = newGame();
+    G.world = W;
+    startDay();
+    st.set('ab_last', G.id, true);
+    dirty = true;
+    flush();
+    showMap();
+    K.toast('☀️ 1일째 아침. 누구부터 만나 볼까?', 'gold', 3000);
+  }
+  function backToGame() {
+    if (!G) return showTitle();
+    useWorld(G.world || null);
+    if (G.finished && !G.free) return showEnding(G.lover, true);
+    G.meet ? showScene() : showMap();
+  }
+  function worldChanged(W) { if (G && G.world === W) useWorld(W); }
+  let artTimer = null;
+  function artReady() {
+    clearTimeout(artTimer);
+    artTimer = setTimeout(() => {
+      if (!G || !D.ART) return;
+      if (!$('#map').hidden) showMap();
+      else if (!$('#scene').hidden && G.meet) {
+        $('#sBg').style.backgroundImage = 'url(' + img(D.places[G.meet.place].bg) + ')';
+        $('#sChar').src = img(G.meet.cid + '_' + (G.meet.mood || 'n'));
+      }
+    }, 400);
+  }
+
+  /* ───────── 엔딩 ───────── */
+  let lastEnding = null;
+  function celebrate(cid) {
+    const c = C(cid);
+    const box = K.modal('<h2>💕 ' + c.n + iga(c.n).slice(c.n.length) + ' 고백을 받아 줬어!</h2><p class="mtext">이제 둘은 연인이야. 엔딩을 보고, 그다음엔 연인으로 계속 대화할 수 있어.</p><div class="mbtns"><button class="btn main" data-a="e">💌 엔딩 보기</button><button class="btn ghost" data-a="x">나중에</button></div>', { box: 'small' });
+    box.querySelector('[data-a=e]').onclick = () => { K.closeModal(); showEnding(cid, false); };
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+  }
+  function showEnding(cid, final) {
+    screen('ending');
+    lastEnding = { cid, final };
+    const e = cid ? Object.assign({}, C(cid).end) : D.FRIEND_END;
+    const fbg = img(D.places.festival.bg);
+    let pic;
+    if (cid) {
+      const r = R(cid);
+      if (r.endT) e.t = r.endT;
+      if (r.endD) e.d = r.endD;
+      if (!e.t) e.t = josa(C(cid).n, '과', '와') + ' ' + ME();
+      if (!e.d) e.d = '마음이 닿았다. 이제 둘은 연인이다.';
+      const cg = r.endCg && !e.cg && window.WORLD ? window.WORLD.sceneUrl(r.endCg.w, r.endCg.k, () => { if (!$('#ending').hidden) showEnding(cid, final); }) : null;
+      // 손으로 만든 엔딩 그림(아비스-7)이 있으면 그걸, 없으면 고백 순간에 그린 그림
+      pic = e.cg ? '<img class="cg" src="' + img(e.cg) + '" alt="">' : cg ? '<img class="cg" src="' + cg + '" alt="">' : '<div class="cg pcg" style="background-image:url(' + fbg + ')"><img src="' + img(cid + '_b') + '" alt=""></div>';
+    } else pic = '<div class="cg pcg group" style="background-image:url(' + fbg + ')">' + D.LI.map((c) => '<img src="' + img(c + '_h') + '" alt="">').join('') + '</div>';
+    const kind = cid ? 'LOVE ENDING · ' + C(cid).n : 'FRIEND ENDING';
+    const btns = final
+      ? '<button class="btn main" data-a="free">🌊 ' + (D.ART ? '이야기' : '여름') + ' 끝나고도 계속하기</button><button class="btn" data-a="title">🏠 처음 화면</button>'
+      : '<button class="btn main" data-a="back">💕 연인으로 계속 대화하기</button><button class="btn" data-a="title">🏠 처음 화면</button>';
+    $('#eBox').innerHTML = pic + '<div class="etxt" style="--c:' + e.c + '"><div class="ek">' + kind + '</div><h2>' + esc(e.t) + '</h2><p>' + esc(e.d) + '</p><p class="dim">' + G.day + '일째까지의 ' + (D.ART ? '이야기' : '여름') + (cid ? ' · 만난 횟수 ' + R(cid).met + '번' : '') + '</p><div class="mbtns">' + btns + '</div></div>';
+    const b = (a) => $('#eBox [data-a=' + a + ']');
+    if (b('free')) b('free').onclick = () => { G.free = true; G.finished = false; touch(); showMap(); };
+    if (b('back')) b('back').onclick = () => (G.meet ? showScene() : showMap());
+    if (b('title')) b('title').onclick = () => { flush(); showTitle(); };
+  }
+
+  /* ───────── 기억 창 ───────── */
+  function memoryModal(first) {
+    let cur = first || (G.meet ? G.meet.cid : D.LI[0]);
+    const box = K.modal('<h2>📓 기억</h2><div class="mtabs">' + D.LI.map((c) => '<button data-t="' + c + '">' + C(c).n + '</button>').join('') + '<span class="msep"></span>' + D.XLI.map((c) => '<button class="xt" data-t="' + c + '">' + C(c).n + '</button>').join('') + '<button data-t="rumor">📢 소문</button></div><div id="memBody"></div><div class="mbtns"><button class="btn main" data-a="x">닫기</button></div>', { box: 'wide mem', closeOnBg: true });
+    box.querySelector('[data-a=x]').onclick = () => { K.closeModal(); if (G.meet) { renderName(); } };
+    const tabs = box.querySelectorAll('.mtabs button');
+    tabs.forEach((b) => (b.onclick = () => { cur = b.dataset.t; draw(); }));
+    function draw() {
+      tabs.forEach((b) => b.classList.toggle('on', b.dataset.t === cur));
+      const body = box.querySelector('#memBody');
+      if (cur === 'rumor') {
+        body.innerHTML = '<p class="hint">' + esc(D.HOME) + ' 사람들이 다 아는 일이야. 모든 인물이 대화할 때 최근 ' + RUMORS_SHOW + '개를 봐. (질투할 수도 있어)</p><div class="pins">' + (G.rumors.length ? G.rumors.map((x, i) => '<div class="pinrow"><span class="pd">' + x.d + '일째</span><input data-ru="' + i + '" value="' + esc(x.t) + '"><button data-rdel="' + i + '" title="지우기">✕</button></div>').join('') : '<p class="dim">아직 소문이 없어</p>') + '</div>';
+        body.querySelectorAll('[data-ru]').forEach((el) => (el.onchange = () => { G.rumors[+el.dataset.ru].t = el.value.trim(); touch(); }));
+        body.querySelectorAll('[data-rdel]').forEach((el) => (el.onclick = () => { G.rumors.splice(+el.dataset.rdel, 1); touch(); draw(); }));
+        return;
+      }
+      const r = R(cur), c = C(cur);
+      const unsum = textOf(cur, r.log.slice(r.sumUpTo)).length;
+      body.innerHTML =
+        '<div class="memhead"><img src="' + img(cur + '_n') + '" alt=""><div><b>' + c.n + '</b> · ' + (isX(cur) ? '💬 조연' : (r.lover ? '💕 연인' : D.STAGES[stageOf(cur)].n) + ' · ❤️ ' + r.aff) + '<br><small class="dim">대화 ' + r.log.filter((e) => e.r === 'me').length + '번 · 아직 요약 안 한 최근 대화 ' + unsum.toLocaleString('ko-KR') + '자 (통째로 기억)</small></div></div>' +
+        '<h3>📌 고정 메모 <small class="dim">절대 안 빠져. 이름·약속·첫 키스 같은 것</small></h3><div class="pins">' +
+        (r.pins.length ? r.pins.map((p, i) => '<div class="pinrow"><span class="pd">' + (p.auto ? '자동' : '직접') + '</span><input data-pi="' + i + '" value="' + esc(p.t) + '"><button data-pdel="' + i + '" title="지우기">✕</button></div>').join('') : '<p class="dim">아직 없어. 대화 옆 📌을 누르거나 아래에 적어 줘.</p>') +
+        '</div><div class="pinadd"><input id="pinNew" placeholder="새 고정 메모 (예: 토요일마다 같이 산책하기로 했다)"><button class="btn" id="pinAdd">추가</button></div>' +
+        '<h3>🧠 기억 노트 <small class="dim">오래된 대화를 AI가 요약해 둔 것. 직접 고쳐도 돼</small></h3><textarea id="noteEd" rows="9" spellcheck="false">' + esc(r.notes) + '</textarea>' +
+        '<div class="row"><small class="dim" id="noteLen">' + r.notes.length.toLocaleString('ko-KR') + '자</small><button class="btn ghost" id="noteNow">지금 정리하기</button></div>';
+      body.querySelectorAll('[data-pi]').forEach((el) => (el.onchange = () => { const v = el.value.trim(); if (v) r.pins[+el.dataset.pi].t = v; else r.pins.splice(+el.dataset.pi, 1); touch(); }));
+      body.querySelectorAll('[data-pdel]').forEach((el) => (el.onclick = () => { r.pins.splice(+el.dataset.pdel, 1); touch(); draw(); }));
+      body.querySelector('#pinAdd').onclick = () => { const v = body.querySelector('#pinNew').value.trim(); if (!v) return; r.pins.push({ id: newId(), t: v, auto: false }); touch(); draw(); };
+      body.querySelector('#pinNew').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); body.querySelector('#pinAdd').click(); } };
+      const ed = body.querySelector('#noteEd');
+      ed.oninput = () => { r.notes = ed.value; body.querySelector('#noteLen').textContent = r.notes.length.toLocaleString('ko-KR') + '자'; touch(); };
+      body.querySelector('#noteNow').onclick = async () => {
+        if (busy) return;
+        const bt = body.querySelector('#noteNow');
+        bt.disabled = true; bt.textContent = '정리하는 중…';
+        ctrl = new AbortController();
+        try {
+          const f = await ensureMemory(cur, true);
+          K.toast(f ? '🧠 기억 노트에 정리했어' : '정리할 만큼 대화가 쌓이지 않았어', f ? 'good' : '', 2500);
+        } catch (e) { if (e.name !== 'AbortError') K.toast(esc(e.message), 'bad', 5000); }
+        finally { ctrl = null; setBusy(false); draw(); }
+      };
+    }
+    draw();
+  }
+
+  /* ───────── 설정 창 ───────── */
+  function settingsModal() {
+    const a = G.ai;
+    const box = K.modal('<h2>⚙️ 설정</h2>' +
+      '<label class="line">대답 길이 <span class="seg" id="setLen">' + Object.keys(LEN).map((k) => '<button data-len="' + k + '" class="' + (a.len === k ? 'on' : '') + '">' + LEN[k].n + '</button>').join('') + '</span></label>' +
+      '<label class="line">상상력 (온도) <input id="setTemp" type="range" min="0.5" max="1.2" step="0.05" value="' + a.temp + '"><b id="setTempV">' + (+a.temp).toFixed(2) + '</b></label>' +
+      '<label class="line">노벨AI 모델 <input id="setModel" placeholder="비우면 ' + esc(model) + '" value="' + esc(a.model || '') + '" spellcheck="false"></label>' +
+      '<p class="hint">기억 공간: 한 번에 ' + BUDGET.toLocaleString('ko-KR') + '자까지 AI에게 보여 줘. 넘친다는 답이 오면 알아서 줄여. <button class="mini" id="setBudget">처음대로</button></p>' +
+      '<h3>📸 특별 장면 그림</h3><label class="chk"><input id="setScene" type="checkbox"' + (a.scenes !== false ? ' checked' : '') + '> 뽀뽀·포옹 같은 특별한 순간에 노벨AI로 그림 그리기 <small class="dim">(한 장에 약 5 Anlas)</small></label>' +
+      '<label class="line">그록 모델 <input id="setGrok" placeholder="비우면 자동" value="' + esc(a.grok || '') + '" spellcheck="false"></label>' +
+      '<label class="line">내 생김새 <input id="setMe" maxlength="200" placeholder="' + esc((G.world ? G.world.me.look : '') || '예: 회색 상어 수인 남자, 흰 배, 노란 우비') + '" value="' + esc(a.meLook || '') + '"></label>' +
+      '<p class="hint">특별 장면에 ' + esc(ME()) + '도 나올 때 이대로 그려. 비우면 ' + (G.world ? '세계를 만들 때 적은 생김새로' : '기본(상어 수인)으로') + ' 그려.</p>' +
+      '<div class="meref"><div class="refpic small" id="setMeRefPic"><span>🖼️</span></div><div><b>내 그림</b><p class="hint">넣어 두면 둘 다 나오는 장면을 상대 그림 + 내 그림 두 장으로 그려 (한 장에 10 Anlas). 없으면 내 모습은 글로만 그려 (5 Anlas).</p>' +
+      '<div class="mbtns left"><label class="btn ghost small">' + ((G.world ? G.world.me.ref : a.meRef) ? '바꾸기' : '내 그림 넣기') + '<input type="file" accept="image/*" id="setMeRef" hidden></label>' + ((G.world ? G.world.me.ref : a.meRef) ? '<button class="btn ghost small" id="setMeRefDel">빼기</button>' : '') + '</div></div></div>' +
+      '<p class="hint">' + (provs.includes('grok') ? '✍️ 그림 프롬프트는 그록이 써.' : '그록 키(XAI_KEY)가 없어서 그림 프롬프트는 노벨AI 글 AI가 대신 써.') + '</p>' +
+      (G.world ? '<h3>🌍 이 세계</h3><div class="mbtns left"><button class="btn ghost" id="setArt">🎨 그림 보기·다시 만들기</button></div>' : '') +
+      '<h3>💾 저장</h3><div class="mbtns left"><button class="btn ghost" id="setExport">백업 파일로 내보내기</button><label class="btn ghost">백업 파일 불러오기<input id="setImport" type="file" accept=".json,application/json" hidden></label></div>' +
+      '<h3>🏠 처음으로</h3><div class="mbtns left"><button class="btn ghost" id="setTitle">처음 화면으로</button><button class="btn danger" id="setNew">' + (G.world ? '같은 세계로 처음부터' : '새 여름 시작') + '</button></div>' +
+      '<div class="mbtns"><button class="btn main" data-a="x">닫기</button></div>', { box: 'set', closeOnBg: true });
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+    box.querySelectorAll('[data-len]').forEach((b) => (b.onclick = () => { a.len = b.dataset.len; box.querySelectorAll('[data-len]').forEach((x) => x.classList.toggle('on', x === b)); touch(); }));
+    const tr = box.querySelector('#setTemp');
+    tr.oninput = () => { a.temp = +tr.value; box.querySelector('#setTempV').textContent = (+tr.value).toFixed(2); touch(); };
+    box.querySelector('#setModel').onchange = (e) => { a.model = e.target.value.trim(); touch(); };
+    box.querySelector('#setScene').onchange = (e) => { a.scenes = e.target.checked; touch(); if (G.meet) renderInput(); };
+    box.querySelector('#setGrok').onchange = (e) => { a.grok = e.target.value.trim(); touch(); };
+    box.querySelector('#setMe').onchange = (e) => { a.meLook = e.target.value.trim(); touch(); };
+    // 내 그림 미리보기·넣기·빼기
+    const meW = G.world ? G.world.id : G.id, meK = G.world ? G.world.me.ref : a.meRef;
+    if (meK) window.WORLD.ensure(meW, meK).then((u) => { const pic = box.querySelector('#setMeRefPic'); if (pic) pic.innerHTML = '<img src="' + u + '" alt="">'; }).catch(() => { });
+    box.querySelector('#setMeRef').onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      try {
+        K.toast('🖼️ 내 그림 올리는 중…', '', 1500);
+        const k = await window.WORLD.putRef(meW, 'ref_me', f);
+        if (G.world) G.world.me.ref = k; else a.meRef = k;
+        touch();
+        K.closeModal();
+        settingsModal();
+        K.toast('🖼️ 내 그림을 넣었어', 'good', 1800);
+      } catch (err) { K.toast(esc(err.message || String(err)), 'bad', 4000); }
+    };
+    const mdel = box.querySelector('#setMeRefDel');
+    if (mdel) mdel.onclick = () => { if (G.world) G.world.me.ref = ''; else a.meRef = ''; touch(); K.closeModal(); settingsModal(); };
+    if (box.querySelector('#setArt')) box.querySelector('#setArt').onclick = () => { K.closeModal(); flush(); window.WORLD.manage(G.world); };
+    box.querySelector('#setBudget').onclick = () => { BUDGET = 20000; try { localStorage.removeItem('ab_budget'); } catch (e) { } K.toast('기억 공간을 20,000자로 되돌렸어', '', 2000); };
+    box.querySelector('#setExport').onclick = () => {
+      const blob = new Blob([JSON.stringify(G)], { type: 'application/json' });
+      const u = URL.createObjectURL(blob);
+      const el = document.createElement('a');
+      el.href = u; el.download = String(D.TITLE).replace(/[\\/:*?"<>|\s]+/g, '') + '_' + G.day + '일째.json';
+      document.body.appendChild(el); el.click(); el.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 4000);
+    };
+    box.querySelector('#setImport').onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const g = JSON.parse(await f.text());
+        if (!g || !g.rel || !g.day) throw new Error('이 게임의 백업 파일이 아니야.');
+        g.id = newId();
+        useWorld(g.world || null);
+        G = fix(g);
+        if (G.world) await loadArt(G.world);
+        dirty = true;
+        await flush();
+        K.closeModal();
+        K.toast('불러왔어. 새 저장으로 이어서 할게.', 'good', 2500);
+        G.meet ? showScene(true) : showMap();
+      } catch (x) { K.toast(esc(x.message || '파일을 읽지 못했어'), 'bad', 4000); }
+    };
+    box.querySelector('#setTitle').onclick = () => { K.closeModal(); flush(); showTitle(); };
+    box.querySelector('#setNew').onclick = async () => {
+      if (!(await K.confirm('지금 저장은 그대로 두고, ' + (G.world ? '같은 세계에서' : '새 여름을') + ' 처음부터 시작할까?', '새로 시작', '취소'))) return;
+      K.closeModal();
+      await flush();
+      if (G.world) { const W = G.world; return showPrologue(() => startWorldGame(W)); }
+      showPrologue(startNew);
+    };
+  }
+
+  /* ───────── 프롤로그·도움말 ───────── */
+  let pro = null;
+  function showPrologue(done) {
+    pro = { i: 0, done };
+    screen('prologue');
+    drawPro();
+  }
+  function drawPro() {
+    const pg = D.PROLOGUE[pro.i];
+    $('#pBg').style.backgroundImage = 'url(' + img(pg.bg) + ')';
+    $('#pText').innerHTML = pg.t; // 데이터에 적어 둔 글이라 그대로 써도 돼
+    let faces = '';
+    if (pg.faces === 'li') faces = D.LI.map((c) => '<div class="pf" style="--c:' + C(c).c + '"><img src="' + img(c + '_n') + '" alt=""><div><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + C(c).age + '살 · ' + C(c).role + '</small><p>' + esc(D.INTRO[c]) + '</p></div></div>').join('');
+    if (pg.faces === 'x') faces = D.XLI.map((c) => '<div class="pf x" style="--c:' + C(c).c + '"><img src="' + img(c + '_h') + '" alt=""><div><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + C(c).role + '</small><p>' + esc(C(c).tip) + '</p></div></div>').join('');
+    $('#pFaces').innerHTML = faces;
+    $('#pFaces').hidden = !faces;
+    $('#pNext').textContent = pg.last ? (D.ART ? '☀️ 시작하기' : '☀️ 여름 시작하기') : '다음 ▶';
+    $('#pSkip').hidden = !!pg.last;
+    $('#pDots').innerHTML = D.PROLOGUE.map((_, i) => '<i class="' + (i === pro.i ? 'on' : '') + '"></i>').join('');
+    const box = $('#prologue .pbox');
+    box.classList.remove('in'); void box.offsetWidth; box.classList.add('in');
+  }
+  function proNext(skip) {
+    if (!pro) return;
+    if (!skip && pro.i < D.PROLOGUE.length - 1) { pro.i++; return drawPro(); }
+    const cb = pro.done;
+    pro = null;
+    cb();
+  }
+  function helpModal() {
+    const box = K.modal('<h2>❓ 하는 법</h2><ul class="help">' +
+      '<li><b>하루는 아침·낮·밤 세 번.</b> 장소로 가거나 사람을 찾아가서 이야기하면 그 시간이 지나가. 🛏️ 내 방에서 쉬어도 시간이 지나.</li>' +
+      '<li><b>말은 자유롭게.</b> 🎭를 켜면 행동(*별표*)으로 들어가. 노란 추천 대답을 눌러도 돼.</li>' +
+      '<li><b>입력칸을 비우고 ▶ 이어서</b>를 누르면 말 없이 이야기가 이어져. 대화 횟수는 안 줄고, 호감도도 안 변해.</li>' +
+      '<li><b>한 번 만나면 10번까지</b> 말할 수 있어. 호감도는 한 번 만날 때 +' + D.GAIN_MEET + ', 하루에 +' + D.GAIN_DAY + '까지만 올라. 사흘 넘게 안 만나면 조금씩 식어. 호감도는 100을 넘어서도 오르고, ' + loveAff() + '부터는 고백 전이어도 연인처럼 대해 줘.</li>' +
+      (D.XLI.length ? '<li><b>💬 ' + esc(D.HOME) + ' 사람들</b>(' + D.XLI.map((c) => esc(C(c).n)).join('·') + ')' + josa(C(D.XLI[D.XLI.length - 1]).n, '이랑', '랑').slice(C(D.XLI[D.XLI.length - 1]).n.length) + ' 수다 떨면 좋아하는 것·소문 같은 힌트를 들을 수 있어. 시간은 안 흐르고, 한 시간대에 한 번씩.</li>' : '') +
+      '<li><b>💌 고백</b>은 ❤️ 70(썸)부터 할 수 있지만 ' + D.CONFESS_OK + '는 넘어야 받아 줘 (' + esc(D.FEST.short) + ' 밤엔 ' + (D.CONFESS_OK - 5) + '). 실패하면 ' + D.CONFESS_COOL + '일 동안 다시 못 해.</li>' +
+      '<li><b>21일째 밤</b>엔 ' + esc(josa(D.FEST.n, '이야', '야')) + '. 같이 갈 사람을 골라 봐.</li>' +
+      (sceneOn() ? '<li><b>📸 특별한 순간</b>(뽀뽀·포옹 같은)엔 노벨AI가 그림을 그려. 대화창 아래 📸로 직접 그릴 수도 있어. 그린 그림은 🖼️ 앨범에 모여.</li>' : '') +
+      '<li><b>📓 기억</b>에서 고정 메모·기억 노트를 보고 고칠 수 있어. 대사 옆 📌을 누르면 그 말을 절대 안 잊어.</li>' +
+      '</ul><div class="mbtns"><button class="btn" data-a="pro">📜 프롤로그 다시 보기</button><button class="btn main" data-a="x">닫기</button></div>', { box: 'set', closeOnBg: true });
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+    box.querySelector('[data-a=pro]').onclick = () => { K.closeModal(); showPrologue(() => (G ? (G.meet ? showScene() : showMap()) : showTitle())); };
+  }
+
+  function startNew() {
+    useWorld(null);
+    G = newGame();
+    startDay();
+    st.set('ab_last', G.id, true);
+    dirty = true;
+    flush();
+    showMap();
+    K.toast('☀️ 1일째 아침. 누구부터 만나 볼까?', 'gold', 3000);
+  }
+
+  /* ───────── 입력 ───────── */
+  function autoGrow() {
+    const t = $('#sInput');
+    t.style.height = 'auto';
+    t.style.height = Math.min(140, t.scrollHeight) + 'px';
+  }
+  function bind() {
+    $('#lockForm').onsubmit = (e) => { e.preventDefault(); const p = $('#lockPass').value.trim(); if (p) login(p, $('#lockRemember').checked); };
+    retryPortrait();
+    $('#bNewGame').onclick = () => { useWorld(null); showPrologue(startNew); };
+    $('#bWorld').onclick = () => window.WORLD.openBuilder();
+    $('#bBack').onclick = () => showTitle();
+    $('#mAlbum').onclick = () => albumModal();
+    $('#sShot').onclick = () => shot();
+    $('#pNext').onclick = () => proNext(false);
+    $('#pSkip').onclick = () => proNext(true);
+    $('#mHelp').onclick = () => helpModal();
+    $('#bContinue').onclick = () => openSave($('#bContinue').dataset.id);
+    $('#saveList').onclick = async (e) => {
+      const o = e.target.closest('.sopen'), d = e.target.closest('.sdel');
+      if (o) return openSave(o.dataset.id);
+      if (d) {
+        if (!(await K.confirm('이 저장을 지울까? 되돌릴 수 없어.', '지우기', '취소'))) return;
+        try { const res = await call('/api/story?id=' + encodeURIComponent(d.dataset.id), { method: 'DELETE' }); if (!res.ok) throw await errorOf(res); K.toast('지웠어', '', 1500); showTitle(); } catch (x) { K.toast(esc(x.message), 'bad', 4000); }
+      }
+    };
+    $$('#map .tab').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+    $('#mPlaces').onclick = (e) => { const b = e.target.closest('[data-place]'); if (b) goPlace(b.dataset.place); };
+    $('#mPeople').onclick = (e) => { const b = e.target.closest('[data-go]'); if (b) goPerson(b.dataset.go); };
+    $('#mRest').onclick = () => rest();
+    $('#mMem').onclick = () => memoryModal();
+    $('#mSet').onclick = () => settingsModal();
+    $('#sMem').onclick = () => memoryModal();
+    $('#sSet').onclick = () => settingsModal();
+    $('#sLeave').onclick = () => leave();
+    $('#sConfess').onclick = () => confess();
+    $('#sRetry').onclick = () => retryTurn();
+    $('#sUndo').onclick = () => undoTurn();
+    $('#sAct').onclick = () => { if (confessMode) return; actMode = !actMode; renderInput(); $('#sInput').focus(); };
+    $('#sForm').onsubmit = (e) => { e.preventDefault(); send(); };
+    const inp = $('#sInput');
+    inp.setAttribute('enterkeyhint', 'send');
+    inp.oninput = () => { autoGrow(); sendLabel(); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
+    $('#sChips').onclick = (e) => { const b = e.target.closest('[data-s]'); if (b && G.meet) send(G.meet.sugg[+b.dataset.s]); };
+    $('#sLog').onclick = (e) => {
+      const v = e.target.closest('[data-cgv]'), re = e.target.closest('[data-cgre]');
+      if ((v || re) && G.meet) {
+        const ent = R(G.meet.cid).log[+(v || re).dataset[v ? 'cgv' : 'cgre']];
+        if (!ent || ent.r !== 'cg') return;
+        if (v) return viewPic(G.album.find((a) => a.k === ent.k) || { w: ent.w, k: ent.k, cap: ent.t, cid: G.meet.cid, d: ent.d, p: ent.p, id: ent.id, pr: ent.pr }, {});
+        if (sceneBusy) { K.toast('다른 그림을 그리는 중이야. 조금만 기다려 줘', '', 2000); return; }
+        ent.st = 'wait';
+        renderLog();
+        return runScene(G.meet.cid, ent);
+      }
+      const b = e.target.closest('[data-pin]');
+      if (!b || !G.meet) return;
+      const ent = R(G.meet.cid).log[+b.dataset.pin];
+      if (!ent) return;
+      const who = ent.r === 'me' ? ME() + ': ' : C(G.meet.cid).n + ': ';
+      if (addPin(G.meet.cid, who + ent.t, false)) { K.toast('📌 고정 메모에 넣었어', 'good', 1600); touch(); } else K.toast('이미 있어', '', 1200);
+    };
+    window.addEventListener('beforeunload', () => { if (dirty) save(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && dirty) save(); });
+  }
+
+  /* ───────── 시작 ───────── */
+  async function boot() {
+    bind();
+    const p = st.get('sd_pass');
+    if (p) { const ok = await login(p, !!localStorage.getItem('sd_pass'), true); if (ok) return; }
+    lockScreen('');
+  }
+  // world.js가 쓰는 손잡이
+  window.ABYSS = {
+    call, errorOf, ai, screen, touch, showTitle, createWorld, startWorld, backToGame, worldChanged, artReady,
+    providers: () => provs.slice(), get G() { return G; },
+  };
+  // 테스트용 손잡이
+  window.__abyss = { get G() { return G; }, set G(v) { G = v; }, parseReply, looksLikeAction, buildPrompt, D, startNew, showMap, meet, turn, send, endDay, rest, whereIs, ensureMemory, useWorld, queueScene, albumModal, showEnding, get BUDGET() { return BUDGET; } };
+  boot();
+})();
