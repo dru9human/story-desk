@@ -1119,7 +1119,7 @@
       w: sceneStore(g), model: g.world ? g.world.model : (g.ai.imgModel || ''), furry: g.world ? g.world.furry : true,
       ref: ref && ref.blob, refTag: ref && ref.tag,
       world: D.WORLD, time: D.SLOTS[ent ? ent.slot : (extra && extra.slot) || 0] || '', place: { name: P.n, about: P.d, tags: placeTags(g, pid) },
-      partner: { name: c.n, gender: wc ? wc.gender : c.g === 'male' ? '1boy' : c.g === 'female' ? '1girl' : '', tags: wc ? wc.tags || '' : '', look: wc ? wc.look || '' : String(c.sheet || '').split('\n')[0] },
+      partner: { name: c.n, gender: wc ? wc.gender : c.g === 'male' ? '1boy' : c.g === 'female' ? '1girl' : '', tags: wc ? wc.tags || '' : '', look: wc ? wc.look || '' : String(c.sheet || '').split('\n')[0], own_tags: !!(wc && wc.utags) },
       me: meLook(g),
       stage: r.lover ? '연인' : D.STAGES[D.stageOf(r.aff, r.lover)].n, recent, note: (ent && ent.note) || '',
     }, extra || {}));
@@ -1132,6 +1132,7 @@
       gender: own ? '' : g.world ? g.world.me.gender || '' : '',
       tags: own ? '' : g.world ? g.world.me.tags || '' : '',
       look: own || (g.world ? g.world.me.look : '') || (D.ME && D.ME.look) || '',
+      own_tags: !own && !!(g.world && g.world.me.utags),
     };
   }
   async function runScene(cid, ent) {

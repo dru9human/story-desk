@@ -29,6 +29,8 @@
   const DEF_MODEL = 'nai-diffusion-4-5-full';
   const UC = 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page';
   const NEG_PERSON = 'nsfw, nude, explicit, child, young, loli, shota, text, watermark, signature, speech bubble';
+  // 특별 장면이 만화 칸(4컷 같은)으로 나뉘지 않게
+  const NEG_PANELS = 'comic, 4koma, multiple panels, panel layout, split screen, collage';
   const NEG_NOBODY = '1girl, 1boy, solo, person, people, character, anthro, furry, animal, text, watermark, signature';
   const PORTRAIT = [832, 1216], LAND = [1216, 832];
   const COLORS = ['#f2b77c', '#7ee0c8', '#b9a7ff', '#ff8f8f', '#9fd16b', '#ffd166', '#8fc7ff', '#f7a8d8'];
@@ -49,6 +51,28 @@
   const newWid = () => (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)).replace(/[^a-z0-9]/g, '').slice(0, 20);
   // 노벨AI 프롬프트는 영어 태그만 (다른 글자·줄바꿈은 뺌)
   const cleanTags = (s) => String(s == null ? '' : s).replace(/[\r\n]+/g, ', ').replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ').replace(/(, )+/g, ', ').replace(/^[,\s]+|[,\s]+$/g, '').slice(0, 1200);
+  const tagList = (s) => cleanTags(s).split(', ').map((t) => t.trim()).filter(Boolean);
+  const dedupe = (a) => { const seen = new Set(); return a.filter((t) => { const k = t.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); };
+  // 그림을 여러 칸으로 나누는 태그 (comic, 4koma, panels …) — 'control panel' 같은 물건 태그는 그대로 둬
+  const PANEL_RE = /^(panels?|panel layout|multiple (views|panels|frames|images)|split (screen|view)|sequence|sequential|before and after|reference sheet|character sheet|turnaround|progression)$|\b(comics?|manga|doujinshi|webtoon|[2-9]?koma|yonkoma|storyboard|collage)\b/i;
+  // 어린 모습으로 끌고 가는 태그 (등장인물은 모두 성인)
+  const MINOR_RE = /\b(loli\w*|shota\w*|child(ren)?|kids?|toddlers?|bab(y|ies)|infants?|underage|minors?|preteens?|teen(ager)?s?|young(er)?|aged down|elementary|middle school|high school|kindergarten|school uniform|serafuku|gakuran|randoseru)\b/i;
+  const GENDER_RE = /^1(boy|girl|other)$/i;
+  const safeTags = (s) => tagList(s).filter((t) => !MINOR_RE.test(t) && !PANEL_RE.test(t));
+  // 내가 직접 적은 그림 태그(전용 태그)를 성별·생김새 태그로 나눠서 씀. 비우면 그록이 쓴 태그로 돌아가
+  function applyOwnTags(x) {
+    if (!x) return;
+    const own = safeTags(x.utags);
+    if (!own.length) {
+      if (x.gtags != null) { x.tags = x.gtags; x.gender = x.ggender || x.gender || ''; delete x.gtags; delete x.ggender; }
+      x.utags = '';
+      return;
+    }
+    if (x.gtags == null) { x.gtags = x.tags || ''; x.ggender = x.gender || ''; }
+    const g = own.find((t) => GENDER_RE.test(t));
+    if (g) x.gender = g.toLowerCase();
+    x.tags = own.filter((t) => !GENDER_RE.test(t) && t.toLowerCase() !== 'adult').join(', ');
+  }
   const charOf = (W, id) => (W.chars || []).find((c) => c.id === id) || null;
   function errMsg(e) { return e && e.message ? e.message : String(e || '알 수 없는 문제'); }
 
@@ -454,6 +478,7 @@
     'Every prompt is a comma-separated list of English Danbooru-style tags (e621-style tags are fine for anthro characters). No sentences, no Korean.',
     'Characters ("me" is the player): fixed appearance only: species (for anthro write e.g. "anthro, otter"), sex ("male"/"female"), fur or hair colors and patterns, eye color, body type, notable features, default outfit and accessories. 8-25 tags. No pose, no expression, no background, no camera words.',
     'If has_reference_picture is true and look is empty, keep tags minimal (sex, "adult", species if the text says it): the picture supplies the look, so do not invent colors.',
+    'If someone has own_tags, the player wrote those tags: use them as that person\'s tags (fix only obvious typos) and take the gender from them.',
     'Everyone is an adult: always include "adult"; never use child, loli, shota, young or small-child body tags.',
     'gender: "1boy" for a male, "1girl" for a female, "1other" otherwise.',
     'Places: scenery only, no people: location type, key objects, materials, lighting, atmosphere, colors. 10-25 tags. Do not write "no humans" (added later).',
@@ -465,12 +490,13 @@
     'You direct ONE illustration of a special moment in a dating-sim game, written as a NovelAI Diffusion prompt. Return ONLY one JSON object:',
     '{"orient":"landscape","both":false,"base":"","partner":"","me":"","partner_negative":"","me_negative":"","negative":"","caption":""}',
     '- Read the recent dialogue and the moment, and draw exactly what is happening right now, in this place and time of day.',
-    '- Draw it as a third-person illustration, like a comic panel. When the moment involves both of them (pushing, hugging, kissing, holding hands, carrying, leaning on each other ...), show both: set "both": true and write "me". When the partner is alone in the moment (blushing at a word, laughing ...), show only the partner. Use a first-person POV ("pov") only when redraw.request asks for it.',
+    '- Draw ONE single picture of this exact moment in third person, like a still frame from an animated film. Never split it into panels: no comic, manga, 4koma, panels, multiple views or sequence tags. When the moment involves both of them (pushing, hugging, kissing, holding hands, carrying, leaning on each other ...), show both: set "both": true and write "me". When the partner is alone in the moment (blushing at a word, laughing ...), show only the partner. Use a first-person POV ("pov") only when redraw.request asks for it.',
     '- The partner always gets a reference picture; the player gets one only when me.has_reference_picture is true, otherwise the player is drawn from tags alone. Give the player clear tags that look different from the partner (species, colors, outfit) and put the action in each character\'s own tags (e.g. partner: "falling backward"; me: "pushing").',
     '- partner_negative / me_negative: when both are in the picture, list the OTHER character\'s distinctive features that must not appear on this one (ears, gloves, accessories, clothes, colors), so their features do not swap. "" when only the partner is shown.',
     '- base: camera and composition, the action, place and background, lighting and time of day, mood. Tags only.',
     '- partner: start with the partner\'s gender tag, then their appearance tags (from partner.tags or partner.look), expression, pose and action. Tags only.',
     '- me: only when both is true: the player\'s gender tag, appearance and action. Otherwise "".',
+    '- If partner.own_tags (or me.own_tags) is true, that person\'s appearance tags are added automatically: in "partner" (or "me") write only the gender tag, expression, pose and action. Do not repeat or change their appearance.',
     '- Keep it tender and non-explicit: kissing, hugging, holding hands, leaning on a shoulder, blushing are fine. No nudity, no sexual acts, no sexual body focus.',
     '- Everyone is an adult; never use childlike tags.',
     '- orient: "landscape" for most scenes, "portrait" for a close single-person moment.',
@@ -573,8 +599,8 @@
     const info = {
       world: W.title + ': ' + W.text.slice(0, 2000),
       furry: !!W.furry,
-      me: { name: W.me.n, look: W.me.look || '', about: W.me.about || '', has_reference_picture: !!W.me.ref },
-      chars: W.chars.map((c) => ({ id: c.id, name: c.n, age: c.age, look: c.look || '', personality: oneLine(c.sheet, 300), has_reference_picture: !!c.ref })),
+      me: { name: W.me.n, look: W.me.look || '', about: W.me.about || '', has_reference_picture: !!W.me.ref, own_tags: W.me.utags || '' },
+      chars: W.chars.map((c) => ({ id: c.id, name: c.n, age: c.age, look: c.look || '', personality: oneLine(c.sheet, 300), has_reference_picture: !!c.ref, own_tags: c.utags || '' })),
       places: W.places.map((p) => ({ id: p.id, name: p.n, about: p.d || '' })),
       room: W.me.n + '의 방 (침실)',
       fest: { name: W.fest.n, about: W.fest.d || '' },
@@ -582,8 +608,11 @@
     };
     const j = await pjson(TAG_SYS, JSON.stringify(info, null, 1), { tok: 3500, signal });
     const gen = (g) => (/^1(boy|girl|other)$/.test(String(g || '').trim()) ? String(g).trim() : '');
-    if (j.me) { W.me.gender = gen(j.me.gender) || W.me.gender || ''; W.me.tags = cleanTags(j.me.tags) || W.me.tags || ''; }
-    (Array.isArray(j.chars) ? j.chars : []).forEach((x) => { const c = x && charOf(W, String(x.id || '')); if (c) { c.gender = gen(x.gender) || c.gender || '1other'; c.tags = cleanTags(x.tags); } });
+    if (j.me) { W.me.gender = gen(j.me.gender) || W.me.gender || ''; W.me.tags = safeTags(j.me.tags).join(', ') || W.me.tags || ''; }
+    (Array.isArray(j.chars) ? j.chars : []).forEach((x) => { const c = x && charOf(W, String(x.id || '')); if (c) { c.gender = gen(x.gender) || c.gender || '1other'; c.tags = safeTags(x.tags).join(', '); } });
+    // 전용 태그를 적었으면 그록 태그 대신 그걸 씀
+    applyOwnTags(W.me);
+    W.chars.forEach(applyOwnTags);
     (Array.isArray(j.places) ? j.places : []).forEach((x) => { const p = x && W.places.find((q) => q.id === String(x.id || '')); if (p) p.tags = cleanTags(x.tags); });
     W.room = { tags: cleanTags(j.room && j.room.tags) || 'bedroom, indoors, bed, window, cozy' };
     W.fest.tags = cleanTags(j.fest && j.fest.tags) || 'festival, night, lanterns, crowd lights, outdoors';
@@ -749,9 +778,10 @@
   /* ───────── 세계 만들기 화면 ───────── */
   let dr = null, drTimer = null;
   function newDraft() {
-    return { v: 1, wid: newWid(), step: 1, title: '', text: '', furry: true, model: DEF_MODEL, home: '', me: { n: '', look: '', about: '', ref: '' }, chars: [blankChar(1)], styleFrom: '', places: [], fest: { e: '🎆', n: '', d: '' } };
+    return { v: 1, wid: newWid(), step: 1, title: '', text: '', furry: true, model: DEF_MODEL, home: '', me: { n: '', look: '', about: '', ref: '', utags: '' }, chars: [blankChar(1)], styleFrom: '', places: [], fest: { e: '🎆', n: '', d: '' } };
   }
-  function blankChar(i) { return { id: 'c' + i, n: '', age: '', role: 'li', look: '', sheet: '', rel: '', call: '', ref: '' }; }
+  function blankChar(i) { return { id: 'c' + i, n: '', age: '', role: 'li', look: '', sheet: '', rel: '', call: '', ref: '', utags: '' }; }
+  const TAG_HINT = '<small>선택 · 영어 태그를 쉼표로. 적으면 그록이 쓴 태그 대신 이걸 그대로 써</small>';
   const saveDraft = () => { clearTimeout(drTimer); drTimer = setTimeout(() => K.saveJSON(DRAFT_KEY, dr), 300); };
   function hasDraft() { const d = K.loadJSON(DRAFT_KEY, null); return !!(d && d.wid && (d.text || (d.chars || []).some((c) => c.n))); }
   function openBuilder(fresh) {
@@ -788,6 +818,7 @@
     html.push('<div class="bsec"><h2>🙋 나 (주인공)</h2><div class="cgrid">' + refBox('me', 0, dr.me.ref) + '<div class="cfields">' +
       '<label class="fl">이름 *<input id="meN" maxlength="12" value="' + esc(dr.me.n) + '"></label>' +
       '<label class="fl">생김새 <small>특별 장면에 둘 다 나올 때 써</small><input id="meLook" maxlength="200" value="' + esc(dr.me.look) + '" placeholder="예: 검은 고양이 수인, 회색 후드티"></label>' +
+      '<label class="fl">그림 태그 ' + TAG_HINT + '<input id="meTags" maxlength="400" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(dr.me.utags || '') + '" placeholder="예: 1boy, wolf, grey fur, red scarf"></label>' +
       '<label class="fl">나는 어떤 사람?<textarea id="meAbout" rows="2" maxlength="400" placeholder="예: 섬에 막 이사 온 우편배달부">' + esc(dr.me.about) + '</textarea></label></div></div></div>');
     html.push('<div class="bsec"><h2>💞 등장인물 <small>최대 ' + MAX_CHARS + '명 · 연애 상대가 한 명은 있어야 해</small></h2>');
     dr.chars.forEach((c, i) => {
@@ -795,6 +826,7 @@
         (dr.chars.length > 1 ? '<button type="button" class="cdel" title="빼기">🗑️</button>' : '') + '</div><div class="cgrid">' + refBox('c', i, c.ref) + '<div class="cfields">' +
         '<div class="row2"><label class="fl">이름 *<input data-f="n" maxlength="12" value="' + esc(c.n) + '"></label><label class="fl">나이 * <small>성인만</small><input data-f="age" type="number" inputmode="numeric" min="' + ADULT + '" max="999" value="' + esc(c.age) + '"></label></div>' +
         '<label class="fl">생김새 <small>그림이 있으면 비워도 돼</small><input data-f="look" maxlength="300" value="' + esc(c.look) + '" placeholder="예: 하얀 털의 북극여우, 둥근 안경, 갈색 코트"></label>' +
+        '<label class="fl">그림 태그 ' + TAG_HINT + '<input data-f="utags" maxlength="400" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(c.utags || '') + '" placeholder="예: 1girl, fox girl, orange hair, round glasses"></label>' +
         '<label class="fl">성격·말투 *<textarea data-f="sheet" rows="3" maxlength="1200" placeholder="예: 무뚝뚝하지만 속은 다정함. 짧은 반말에 말끝을 흐림. 따뜻한 차를 좋아함.">' + esc(c.sheet) + '</textarea></label>' +
         '<label class="fl">나와의 관계<input data-f="rel" maxlength="200" value="' + esc(c.rel) + '" placeholder="예: 옆집 사는 소꿉친구"></label>' +
         '<label class="fl">나를 부르는 말<input data-f="call" maxlength="30" value="' + esc(c.call) + '" placeholder="비우면 내 이름"></label></div></div></div>');
@@ -815,6 +847,7 @@
     on('#meN', 'oninput', (e) => { dr.me.n = e.target.value.trim(); saveDraft(); });
     on('#meLook', 'oninput', (e) => { dr.me.look = e.target.value; saveDraft(); });
     on('#meAbout', 'oninput', (e) => { dr.me.about = e.target.value; saveDraft(); });
+    on('#meTags', 'oninput', (e) => { dr.me.utags = e.target.value; saveDraft(); });
     body.querySelectorAll('.ccard').forEach((card) => {
       const c = dr.chars[+card.dataset.i];
       card.querySelectorAll('[data-f]').forEach((el) => (el.oninput = () => { c[el.dataset.f] = el.dataset.f === 'n' ? el.value.trim() : el.value; saveDraft(); }));
@@ -872,6 +905,8 @@
     const bad = (msg, sel) => { K.toast(msg, 'bad', 3500); const el = sel && $('#bBody').querySelector(sel); if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); } return false; };
     if (String(dr.text || '').trim().length < 10) return bad('세계 설정을 조금만 더 적어 줘 (10자 이상).', '#wText');
     if (!dr.me.n) return bad('내 이름을 적어 줘.', '#meN');
+    const HANGUL = /[ㄱ-ㅎㅏ-ㅣ가-힣]/;
+    if (HANGUL.test(dr.me.utags || '')) return bad('그림 태그는 영어로 적어 줘 (예: 1boy, wolf, grey fur).', '#meTags');
     const names = new Set([dr.me.n]);
     for (let i = 0; i < dr.chars.length; i++) {
       const c = dr.chars[i], sel = '.ccard[data-i="' + i + '"] ';
@@ -882,7 +917,8 @@
       if (!Number.isFinite(age)) return bad(esc(c.n) + '의 나이를 적어 줘.', sel + '[data-f=age]');
       if (age < ADULT) return bad('성인(' + ADULT + '살 이상) 캐릭터만 넣을 수 있어.', sel + '[data-f=age]');
       if (String(c.sheet || '').trim().length < 4) return bad(esc(c.n) + '의 성격·말투를 적어 줘.', sel + '[data-f=sheet]');
-      if (!c.ref && String(c.look || '').trim().length < 2) return bad(esc(c.n) + '은(는) 그림이 없으니 생김새를 적어 줘.', sel + '[data-f=look]');
+      if (HANGUL.test(c.utags || '')) return bad(esc(c.n) + '의 그림 태그는 영어로 적어 줘 (예: 1girl, fox girl).', sel + '[data-f=utags]');
+      if (!c.ref && String(c.look || '').trim().length < 2 && !safeTags(c.utags).length) return bad(esc(c.n) + '은(는) 그림이 없으니 생김새나 그림 태그를 적어 줘.', sel + '[data-f=look]');
     }
     if (!dr.chars.some((c) => c.role !== 'x')) return bad('연애 상대가 한 명은 있어야 해.');
     if (!dr.title.trim()) dr.title = '나만의 세계';
@@ -958,8 +994,8 @@
     const sf = dr.styleFrom === 'me' ? (dr.me.ref ? 'me' : '') : (dr.chars.find((c) => c.id === dr.styleFrom && c.ref) ? dr.styleFrom : ((dr.chars.find((c) => c.ref) || {}).id || ''));
     const W = {
       v: 1, id: dr.wid, title: dr.title.trim() || '나만의 세계', text: dr.text.trim(), furry: !!dr.furry, model: NMODEL[dr.model] ? dr.model : DEF_MODEL, home: (dr.home || '마을').trim(),
-      me: { n: dr.me.n, look: (dr.me.look || '').trim(), about: (dr.me.about || '').trim(), ref: dr.me.ref || '' },
-      chars: dr.chars.map((c, i) => ({ id: c.id, n: c.n, age: parseInt(c.age, 10), role: c.role === 'x' ? 'x' : 'li', look: (c.look || '').trim(), sheet: (c.sheet || '').trim(), rel: (c.rel || '').trim(), call: (c.call || '').trim(), ref: c.ref || '', color: COLORS[i % COLORS.length] })),
+      me: { n: dr.me.n, look: (dr.me.look || '').trim(), about: (dr.me.about || '').trim(), ref: dr.me.ref || '', utags: (dr.me.utags || '').trim() },
+      chars: dr.chars.map((c, i) => ({ id: c.id, n: c.n, age: parseInt(c.age, 10), role: c.role === 'x' ? 'x' : 'li', look: (c.look || '').trim(), sheet: (c.sheet || '').trim(), rel: (c.rel || '').trim(), call: (c.call || '').trim(), ref: c.ref || '', utags: (c.utags || '').trim(), color: COLORS[i % COLORS.length] })),
       styleFrom: sf,
       places: places.map((p, i) => ({ id: 'p' + (i + 1), e: (p.e || '📍').slice(0, 4), n: p.n.trim(), d: (p.d || '').trim() })),
       fest: { e: (dr.fest.e || '🎆').slice(0, 4), n: dr.fest.n.trim(), d: (dr.fest.d || '').trim() },
@@ -1009,8 +1045,10 @@
       : planning ? (gen.pumping ? '📝 세계 정리하고 ✍️ 그림 프롬프트 쓰는 중… ' + (hasGrok() ? '(그록)' : '(노벨AI 글 AI)') : '세계 정리를 기다리는 중')
         : gen.running ? '🖌️ ' + esc(lab) + ' 그리는 중…' : gen.stop && c.done < c.total ? '⏸ 멈춤' : c.done >= c.total ? '✨ 다 됐어. 그림을 눌러서 크게 보거나 다시 만들 수 있어.' : Object.keys(gen.failed).length ? '⚠️ 못 그린 그림이 있어. 눌러서 다시 해 줘.' : '';
     const rows = [];
+    const tagB = (id) => '<button type="button" class="mini tagb" data-tags="' + id + '">🏷️ 태그</button>';
+    rows.push('<div class="grow"><div class="gname"><b>' + esc(W.me.n || '나') + '</b><small>주인공</small>' + tagB('me') + '</div><div class="gthumbs"><span class="dim gnote">특별 장면에 같이 나올 때 이 태그로 그려</span></div></div>');
     W.chars.forEach((ch) => {
-      rows.push('<div class="grow"><div class="gname" style="--c:' + (ch.color || '#fff') + '"><b>' + esc(ch.n) + '</b><small>' + (ch.role === 'x' ? '조연' : '연애 상대') + '</small></div><div class="gthumbs">' +
+      rows.push('<div class="grow"><div class="gname" style="--c:' + (ch.color || '#fff') + '"><b>' + esc(ch.n) + '</b><small>' + (ch.role === 'x' ? '조연' : '연애 상대') + '</small>' + tagB(ch.id) + '</div><div class="gthumbs">' +
         c.jobs.filter((j) => j.cid === ch.id).map((j) => thumb(W, j)).join('') + '</div></div>');
     });
     rows.push('<div class="grow"><div class="gname"><b>장소</b><small>그림체: ' + esc(W.styleFrom ? (W.styleFrom === 'me' ? W.me.n : (charOf(W, W.styleFrom) || {}).n || '') : '글로만') + '</small></div><div class="gthumbs">' + c.jobs.filter((j) => j.kind === 'bg').map((j) => thumb(W, j)).join('') + '</div></div>');
@@ -1086,8 +1124,34 @@
     drawGen();
     pump();
   }
+  // 그림 태그 고치기 (노벨AI에 그대로 들어가는 영어 태그)
+  function editTags(W, who) {
+    const x = who === 'me' ? W.me : charOf(W, who);
+    if (!x) return;
+    const me = who === 'me';
+    const box = K.modal('<h2>🏷️ ' + esc(x.n || '나') + ' 그림 태그</h2>' +
+      '<p class="hint">노벨AI에 들어가는 영어 태그야. 쉼표로 나눠서 고쳐 줘. 여기 적은 건 ' + (me ? '특별 장면' : '기본 그림과 특별 장면') + '에 그대로 들어가. 다 지우고 저장하면 그록이 쓴 태그로 돌아가.</p>' +
+      '<textarea id="tgText" rows="5" maxlength="600" autocapitalize="off" autocorrect="off" spellcheck="false">' + esc(join(x.gender || '', x.tags || '')) + '</textarea>' +
+      '<div class="mbtns"><button type="button" class="btn ghost" data-a="x">취소</button><button type="button" class="btn ' + (me ? 'main' : 'ghost') + '" data-a="save">저장</button>' +
+      (me ? '' : '<button type="button" class="btn main" data-a="redo">저장하고 기본 그림 다시</button>') + '</div>', { box: 'small' });
+    box.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]');
+      if (!a) return;
+      if (a.dataset.a === 'x') { K.closeModal(); return; }
+      const v = box.querySelector('#tgText').value;
+      if (/[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(v)) { K.toast('태그는 영어로 적어 줘 (예: 1girl, fox girl, orange hair)', 'bad', 3500); return; }
+      x.utags = v.trim();
+      applyOwnTags(x);
+      A().touch();
+      K.closeModal();
+      if (a.dataset.a === 'redo') redo(W, x.id + '_n');
+      else { K.toast(x.utags ? '🏷️ 태그를 바꿨어' : '🏷️ 그록이 쓴 태그로 돌렸어', 'good', 1800); drawGen(); }
+    });
+  }
   function bindGen() {
     $('#gList').onclick = async (e) => {
+      const tb = e.target.closest('[data-tags]');
+      if (tb && gen) { editTags(gen.W, tb.dataset.tags); return; }
       const b = e.target.closest('[data-j]');
       if (!b || !gen) return;
       const W = gen.W, name = b.dataset.j, j = jobsOf(W).find((x) => x.name === name);
@@ -1152,10 +1216,18 @@
       : await pjson(SCENE_SYS, JSON.stringify(info, null, 1), { tok: 1500, temp: 0.6, signal: o.signal });
     const portrait = j.orient === 'portrait';
     const [w, h] = portrait ? PORTRAIT : LAND;
-    const partner = cleanTags(j.partner), mine = j.both ? cleanTags(j.me) : '';
+    // 칸 나누는 태그·어린 모습 태그는 빼고, 전용 태그가 있으면 그 사람 태그 앞에 꼭 붙임
+    const fix = (who, grok) => {
+      const t = safeTags(grok);
+      if (!who || !who.own_tags || !who.tags) return t.join(', ');
+      const g = who.gender || t.find((x) => GENDER_RE.test(x)) || '';
+      return dedupe([g, ...tagList(who.tags), ...t.filter((x) => !GENDER_RE.test(x))].filter(Boolean)).join(', ');
+    };
+    const base = safeTags(j.base).join(', ');
+    const partner = fix(o.partner, j.partner), mine = j.both ? fix(o.me, j.me) : '';
     const partnerNeg = mine ? cleanTags(j.partner_negative) : '', meNeg = mine ? cleanTags(j.me_negative) : '';
     const chars = mine ? [{ caption: partner, uc: partnerNeg, x: 0.7, y: 0.5 }, { caption: mine, uc: meNeg, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }] : [];
-    const prompt = join(o.furry ? 'fur dataset' : '', cleanTags(j.base) || 'pov, close-up');
+    const prompt = join(o.furry ? 'fur dataset' : '', base || 'pov, close-up');
     const model = NMODEL[o.model] ? o.model : DEF_MODEL;
     // 참조 세기: 만화 생성기 기본값과 같은 0.6 (낮을수록 자세·구도가 자유롭고, 높을수록 얼굴이 닮아)
     const strength = o.strength == null ? 0.6 : Math.max(0.3, Math.min(1, +o.strength || 0.6));
@@ -1163,11 +1235,11 @@
     // 둘 다 나오고 내 그림도 있으면 참조 두 장 (상대: 캐릭터+그림체, 나: 캐릭터) → 10 Anlas
     if (mine && o.meRef) refs.push({ b64: await refB64(o.meRef, model, o.meRefTag || ''), type: 'character', strength });
     // 특별 장면은 정밀 참조 한 장(상대만) → 한 장에 5 Anlas. 크기는 노벨AI 보통 크기라 그 밖의 비용은 없어
-    const blob = await naiLock(() => naiGen({ model, prompt, neg: join(NEG_PERSON, cleanTags(j.negative)), w, h, chars, refs }, o.signal));
+    const blob = await naiLock(() => naiGen({ model, prompt, neg: join(NEG_PERSON, NEG_PANELS, cleanTags(j.negative)), w, h, chars, refs }, o.signal));
     const k = 'sc_' + Date.now().toString(36);
     await put(o.w, k, blob.size <= 1_650_000 ? blob : await shrink(blob, 1216, false));
     // 그록이 쓴 프롬프트도 같이 돌려줌 (그림 창에서 보여 주고, 다시 그릴 때 바탕으로 씀)
-    const pr = { orient: portrait ? 'portrait' : 'landscape', both: !!mine, base: cleanTags(j.base), partner, me: mine, partnerNeg, meNeg, negative: cleanTags(j.negative), strength, refs: refs.length };
+    const pr = { orient: portrait ? 'portrait' : 'landscape', both: !!mine, base, partner, me: mine, partnerNeg, meNeg, negative: cleanTags(j.negative), strength, refs: refs.length };
     return { k, cap: String(j.caption || '').replace(/\s+/g, ' ').trim().slice(0, 30), portrait, pr };
   }
 

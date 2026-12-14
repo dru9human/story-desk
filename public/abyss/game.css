@@ -343,3 +343,6 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .refpic.small { width: 64px; flex: none; aspect-ratio: 4/5; }
 .meref .hint { margin: 2px 0 6px; }
 .meref .btn.small { padding: 6px 10px; font-size: 13px; }
+.gname .tagb { margin-left: auto; }
+.gnote { font-size: 12px; align-self: center; }
+#tgText { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
