@@ -75,6 +75,15 @@
     pending.set(id, p);
     return p;
   }
+  // 그림 주소가 망가졌을 때 처음부터 다시 받기
+  async function reload(w, k) {
+    const id = w + '/' + k, u = urls.get(id);
+    urls.delete(id);
+    if (u) setTimeout(() => URL.revokeObjectURL(u), 5000);
+    const cache = await openCache();
+    if (cache) { try { await cache.delete(imgPath(w, k)); } catch (e) { } }
+    return ensure(w, k);
+  }
   async function put(w, k, blob) {
     const res = await A().call(imgPath(w, k), { method: 'PUT', headers: { 'content-type': blob.type || 'image/webp' }, body: blob });
     if (!res.ok) throw await A().errorOf(res);
@@ -1146,7 +1155,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
   window.WORLD = {
-    openBuilder, hasDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, artBlob, manage, resume, stop, fillMissing, busy: busyGen,
+    openBuilder, hasDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, manage, resume, stop, fillMissing, busy: busyGen,
     makeScene, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
     // 테스트용
     _t: { cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },

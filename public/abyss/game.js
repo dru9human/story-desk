@@ -34,6 +34,7 @@
       '- 인물의 성격·말투·나이·관계를 그대로 지켜. 다른 ' + D.HOME + ' 사람은 이야기 속에서 언급만 해.',
       '- [고정 메모]와 [기억 노트]는 실제로 있었던 일이야. 잊거나 어긋나게 말하지 마. 기억나는 일은 자연스럽게 꺼내도 돼.',
       '- {나가} *별표* 안에 쓴 건 {나}의 행동이야. 그 행동에 몸짓과 말로 반응해.',
+      '- 별표가 없어도 인물을 이름으로 가리키며 \'~한다\', \'~해 줘\'로 끝나는 문장은 {나}의 대사가 아니라 행동 설명이야.',
       '- 관계 단계에 맞게 반응해. 아직 가깝지 않은데 스킨십이나 고백이 오면 당황하거나 선을 그어.',
       '- 설렘은 천천히, 간질간질하게. 감정은 설명하지 말고 ' + (D.BODY || '표정·몸짓·말끝') + '으로 보여 줘.',
       '- 노골적인 성적 묘사는 하지 마. 포옹·키스는 관계가 무르익었을 때만.',
@@ -323,7 +324,7 @@
       '대사: (' + n + iga(n).slice(n.length) + ' 하는 말. 따옴표 없이)',
       '(행동:과 대사:는 필요하면 번갈아 여러 번 써도 돼. 합쳐서 4줄 안으로)',
       '호감도: ' + (mode === 'greet' ? '0 (인사 차례라 0으로 써)' : '(이번 ' + ME() + '의 말·행동에 대한 ' + n + '의 마음 변화. -5~+5 정수와 괄호 속 짧은 이유. 예: +1 (같이 웃어 줘서))'),
-      '추천: (' + iga(ME()) + ' 이어서 할 만한 말이나 행동 3개를 | 로 나눠서. 행동은 *별표*로 감싸. 각각 25자 안으로. 서로 성격이 다르게)',
+      '추천: (' + ME() + '의 입장에서 ' + iga(ME()) + ' 이어서 할 말이나 행동 3개를 | 로 나눠서. 말은 ' + iga(ME()) + ' 그대로 할 대사로, 행동은 *' + josa(n, '을', '를') + ' 꼭 안아 준다*처럼 ' + ME() + '의 행동을 별표로. ' + n + '의 입장에서 쓰지 말고, ' + n + '에게 시키는 말투(~해 줘)도 쓰지 마. 각각 25자 안으로. 서로 성격이 다르게)',
       "고정: (새로 생긴 약속·고백·첫 경험·중요한 비밀이 있을 때만 한 줄로. 없으면 '없음')",
       "소문: (" + D.HOME + " 사람들이 알 만한 눈에 띄는 일이 있을 때만 한 줄로. 없으면 '없음')",
       sceneOn() && mode !== 'greet' ? "장면: (뽀뽀·포옹·손잡기처럼 표정 그림만으로는 못 보여 줄 특별한 순간이 이번 차례에 일어났을 때만, 그 장면을 한 줄로. 아주 드물게. 평범한 대화면 '없음')" : '',
@@ -386,7 +387,7 @@
       '표정: (' + moodGuide(cid) + ' 중 하나의 글자)',
       '행동: (' + n + '의 행동을 3인칭으로 짧게. 없으면 이 줄은 빼)',
       '대사: (' + n + ga + ' 하는 말. 따옴표 없이)',
-      '추천: (' + iga(ME()) + ' 이어서 할 만한 말 3개를 | 로 나눠서. 각각 25자 안으로. 하나는 ' + D.LI.map((l) => C(l).n).join('·') + ' 중 누군가에 대해 묻는 말로)',
+      '추천: (' + ME() + '의 입장에서 ' + iga(ME()) + ' 이어서 할 말 3개를 | 로 나눠서. ' + n + '의 입장에서 쓰지 마. 각각 25자 안으로. 하나는 ' + D.LI.map((l) => C(l).n).join('·') + ' 중 누군가에 대해 묻는 말로)',
       "소문: (새로 퍼뜨릴 만한 눈에 띄는 일이 있을 때만 한 줄로. 없으면 '없음')",
       "끝: (" + n + ga + " 수다를 끝내면 '예', 아니면 '아니')",
     ].join('\n');
@@ -434,7 +435,7 @@
         last = k;
         if (k === 'mood') { const g = v.match(/[a-z]/i); out.mood = g ? g[0].toLowerCase() : ''; }
         else if (k === 'act') { if (v && !NONE.test(v)) out.parts.push({ r: 'act', t: v.replace(/^\(|\)$/g, '').trim() }); }
-        else if (k === 'line') { if (v && !NONE.test(v)) out.parts.push({ r: 'npc', t: unq(v) }); }
+        else if (k === 'line') { if (/^[(\[]?[a-z][)\]]?$/i.test(unq(v))) { if (!out.mood) out.mood = unq(v).replace(/[^a-z]/gi, '').toLowerCase(); } else if (v && !NONE.test(v)) out.parts.push({ r: 'npc', t: unq(v) }); }
         else if (k === 'aff') { const g = v.match(/([+\-−–]?\s*\d+)/); if (g) out.delta = parseInt(g[1].replace(/[−–]/, '-').replace(/\s/g, ''), 10) || 0; const w = v.match(/\(([^)]*)\)/); out.why = w ? w[1].trim() : v.replace(/^[+\-−–]?\s*\d+\s*/, '').trim(); }
         else if (k === 'sugg') out.sugg = v.split(/\s*[|｜]\s*/).map((s) => unq(s.replace(/^\d+[.)]\s*/, ''))).filter((s) => s && !NONE.test(s)).slice(0, 3);
         else if (k === 'pin') { if (v && !NONE.test(v)) out.pin = v.replace(/^\(|\)$/g, '').trim(); }
@@ -443,6 +444,9 @@
         else if (k === 'end') out.end = /^(예|네|응|yes|true|o)/i.test(v);
         continue;
       }
+      // 이름표 없이 표정 글자만 온 줄("b", "(b)", "표정 b")은 표정으로 쓰고 말풍선에는 안 넣음
+      const lone = l.replace(/^[-*•\s]+/, '').replace(/^표정\s*/, '').match(/^[(\[（]?\s*([a-z])\s*[)\]）]?[.。]?$/i);
+      if (lone) { if (!out.mood) out.mood = lone[1].toLowerCase(); continue; }
       if (meRe.test(l)) { last = null; continue; } // 플레이어 대사를 지어내면 버린다
       if ((last === 'line' || last === 'act') && out.parts.length) { out.parts[out.parts.length - 1].t += ' ' + l; continue; }
       if (!out.keyed || last === null) {
@@ -750,6 +754,33 @@
     renderInput();
     if (resume) K.toast('이어서 하자. 지금 ' + c.n + iga(c.n).slice(c.n.length) + '랑 이야기하던 중이었어.', '', 2500);
   }
+  // 그림을 받아 오다 실패하면(인터넷이 잠깐 끊기거나 사이트를 다시 올리는 중) 두 번 더 받아 오고, 그래도 안 되면 기본 얼굴
+  function retryPortrait() {
+    const el = $('#sChar');
+    el.addEventListener('load', () => { el.dataset.retry = '0'; });
+    el.addEventListener('error', () => {
+      const m = G && G.meet;
+      if (!m) return;
+      const n = +(el.dataset.retry || 0);
+      if (n >= 3) return;
+      el.dataset.retry = String(n + 1);
+      setTimeout(() => {
+        if (!G || G.meet !== m) return;
+        let src = img(m.cid + '_' + (n >= 2 ? 'n' : m.mood || 'n'));
+        if (!/^(blob|data):/.test(src)) src += (src.includes('?') ? '&' : '?') + 'r=' + Date.now();
+        el.src = src;
+      }, 600 * (n + 1));
+    });
+    // 대화 속 📸 그림도
+    $('#sLog').addEventListener('error', (e) => {
+      const im = e.target;
+      if (!im || im.tagName !== 'IMG' || !im.dataset.cgv || !G || !G.meet) return;
+      const n = +(im.dataset.retry || 0), ent = R(G.meet.cid).log[+im.dataset.cgv];
+      if (n >= 2 || !ent || !ent.k || !window.WORLD) return;
+      im.dataset.retry = String(n + 1);
+      setTimeout(() => window.WORLD.reload(ent.w, ent.k).then((u) => { if (im.isConnected) im.src = u; }).catch(() => { }), 800 * (n + 1));
+    }, true);
+  }
   function setMood(md) {
     const m = G.meet;
     if (!m) return;
@@ -940,7 +971,24 @@
     if (text == null) { $('#sInput').value = ''; autoGrow(); }
     if (confessMode) return turn('confess', t);
     if (actMode && text == null && !/^\*.*\*$/s.test(t)) t = '*' + t.replace(/^\*+|\*+$/g, '') + '*';
+    else if (!/^\*.*\*$/s.test(t) && looksLikeAction(t)) {
+      t = '*' + t + '*';
+      if (!actHint) { actHint = true; K.toast('🎭 행동을 쓴 문장이라 행동으로 넣었어', '', 2200); }
+    }
     return turn('say', t);
+  }
+  // "도윤을 밀어서 넘어뜨린다", "도윤의 귀를 만져줘"처럼 인물을 이름으로 가리키며 행동을 쓴 문장인지
+  let actHint = false;
+  function looksLikeAction(t) {
+    if (/[?？"“”「」『』]/.test(t)) return false; // 묻는 말이나 따옴표가 있으면 말로 둠
+    const body = t.replace(/[\s.!~…ㅋㅎ♡♥]+$/u, '');
+    const names = ALL().map((c) => C(c).n).filter(Boolean).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (!names.length || !new RegExp('(' + names.join('|') + ')이?(을|를|의|에게|한테|와|과|랑|이랑|에)').test(body)) return false;
+    if (/(해\s?줘|줘요?|주기|하기|기|함)$/.test(body)) return true; // 시키듯 쓴 말투
+    const ch = body.charCodeAt(body.length - 2), last = body.slice(-1);
+    if (last !== '다') return false;
+    if (body.slice(-2, -1) === '는') return true; // 먹는다, 잡는다
+    return ch >= 0xac00 && ch <= 0xd7a3 && (ch - 0xac00) % 28 === 4; // 받침 ㄴ + 다: 넘어뜨린다, 안아 준다, 한다
   }
   function undoTurn() {
     const m = G.meet;
@@ -1397,6 +1445,7 @@
   }
   function bind() {
     $('#lockForm').onsubmit = (e) => { e.preventDefault(); const p = $('#lockPass').value.trim(); if (p) login(p, $('#lockRemember').checked); };
+    retryPortrait();
     $('#bNewGame').onclick = () => { useWorld(null); showPrologue(startNew); };
     $('#bWorld').onclick = () => window.WORLD.openBuilder();
     $('#bBack').onclick = () => showTitle();
@@ -1468,6 +1517,6 @@
     providers: () => provs.slice(), get G() { return G; },
   };
   // 테스트용 손잡이
-  window.__abyss = { get G() { return G; }, set G(v) { G = v; }, parseReply, buildPrompt, D, startNew, showMap, meet, turn, send, endDay, rest, whereIs, ensureMemory, useWorld, queueScene, albumModal, showEnding, get BUDGET() { return BUDGET; } };
+  window.__abyss = { get G() { return G; }, set G(v) { G = v; }, parseReply, looksLikeAction, buildPrompt, D, startNew, showMap, meet, turn, send, endDay, rest, whereIs, ensureMemory, useWorld, queueScene, albumModal, showEnding, get BUDGET() { return BUDGET; } };
   boot();
 })();
