@@ -14,13 +14,17 @@
 
   /* ───────── 정해 둔 값 ───────── */
   const MOODS = [
-    { m: 'h', n: '웃음', e: 'happy', x: 'smile' },
-    { m: 'b', n: '부끄', e: 'shy', x: 'blush' },
-    { m: 's', n: '슬픔', e: 'sad', x: '' },
-    { m: 'o', n: '놀람', e: 'surprised', x: '' },
-    { m: 'w', n: '걱정', e: 'worried', x: '' },
-    { m: 'a', n: '화남', e: 'angry', x: '' },
+    { m: 'h', n: '웃음', e: 'happy', x: 'smile', g: 'smile, happy' },
+    { m: 'b', n: '부끄', e: 'shy', x: 'blush', g: 'blush, embarrassed, shy' },
+    { m: 's', n: '슬픔', e: 'sad', x: '', g: 'sad, downcast eyes, frown', ng: 'tears, crying, streaming tears' },
+    { m: 'o', n: '놀람', e: 'surprised', x: '', g: 'surprised, wide-eyed, open mouth' },
+    { m: 'w', n: '걱정', e: 'worried', x: '', g: 'worried, furrowed brow, frown' },
+    { m: 'a', n: '화남', e: 'angry', x: '', g: 'angry, frown, annoyed' },
   ];
+  // 표정을 새로 그릴 때 기본 그림을 참조로 넣는 세기 (얼굴은 닮게, 표정은 바뀌게)
+  const EMO_REF = 0.75;
+  // 표정 그리는 방법: 'gen' 새로 그리기(기본 그림 참조, 장당 5 Anlas) / 'aug' 감정 바꾸기(무료). 예전 세계는 감정 바꾸기
+  const emoAug = (W) => (W.emoMode ? W.emoMode === 'aug' : true);
   // 노벨AI 그림 모델 (노벨AI 웹 화면과 같은 기본값)
   const NMODEL = {
     'nai-diffusion-4-5-full': { n: 'V4.5 Full', d: '오푸스면 보통 크기 무제한 무료', scale: 5, q: 'very aesthetic, masterpiece, no text', fit: 'bucket' },
@@ -376,9 +380,9 @@
       catch (e2) { variant = 'modern'; throw e; }
     }
   }
-  async function naiEmotion(raw, mood, signal) {
+  async function naiEmotion(raw, mood, signal, extra) {
     const p = await pngOf(raw);
-    return naiPost('augment', { req_type: 'emotion', width: p.w, height: p.h, image: p.b64, prompt: mood.e + ';;' + (mood.x || ''), defry: 0 }, signal);
+    return naiPost('augment', { req_type: 'emotion', width: p.w, height: p.h, image: p.b64, prompt: mood.e + ';;' + join(mood.x || '', extra || ''), defry: 0 }, signal);
   }
   async function anlas(sel) {
     const el = $(sel);
@@ -662,6 +666,7 @@
     const st = !!styleKey(W);
     W.chars.forEach((c) => { if (c.ref) n += REF_ANLAS; if (st && (!c.ref || c.id !== W.styleFrom)) n += REF_ANLAS; });
     n += (W.places.length + 2) * (st ? REF_ANLAS : 0);
+    if (!emoAug(W)) n += W.chars.length * MOODS.length * REF_ANLAS;
     return n;
   }
   async function store(W, name, blob) {
@@ -674,14 +679,18 @@
     A().touch();
     return k;
   }
-  async function doJob(W, job, signal) {
+  async function doJob(W, job, signal, opt) {
+    opt = opt || {};
     if (job.kind === 'base') {
       const c = charOf(W, job.cid);
-      const prompt = join(W.furry ? 'fur dataset' : '', c.gender || '1other', 'solo', c.tags, 'adult', 'upper body', 'front view', 'looking at viewer', 'neutral expression', 'closed mouth', 'simple background', 'white background', W.style);
+      const prompt = join(W.furry ? 'fur dataset' : '', c.gender || '1other', 'solo', c.tags, 'adult', 'upper body', 'front view', 'looking at viewer', 'neutral expression', 'closed mouth', opt.extra, 'simple background', 'white background', W.style);
+      const seed = crypto.getRandomValues(new Uint32Array(1))[0] >>> 0;
       const refs = [], sk = styleKey(W);
       if (c.ref) refs.push({ b64: await refB64(await artBlob(W.id, c.ref), W.model, 'char:' + c.ref), type: sk && c.id !== W.styleFrom ? 'character' : 'character&style' });
       if (sk && (!c.ref || c.id !== W.styleFrom)) refs.push(await styleRef(W));
-      const raw = await naiLock(() => naiGen({ model: W.model, prompt, neg: NEG_PERSON, w: PORTRAIT[0], h: PORTRAIT[1], refs }, signal));
+      const raw = await naiLock(() => naiGen({ model: W.model, prompt, neg: NEG_PERSON, w: PORTRAIT[0], h: PORTRAIT[1], refs, seed }, signal));
+      W.seed = W.seed || {};
+      W.seed[c.id] = seed; // 표정을 새로 그릴 때 같은 씨앗으로 같은 구도
       const cut = await cutout(raw).catch(async () => ({ blob: await shrink(raw, 920, true), crop: null }));
       if (cut.crop) W.crop[c.id] = cut.crop; else delete W.crop[c.id];
       await store(W, c.id + '_raw', raw.size <= 1_650_000 ? raw : await shrink(raw, 1216, false));
@@ -694,8 +703,16 @@
       const c = charOf(W, job.cid), rk = W.art[c.id + '_raw'];
       if (!rk) throw new Error(c.n + '의 기본 그림이 먼저 있어야 해.');
       const raw = await artBlob(W.id, rk);
-      // 832×1216(노벨AI 보통 세로 크기)은 1024×1024보다 픽셀이 적어서 오푸스면 감정 도구가 무료야
-      const out = await naiLock(() => naiEmotion(raw, job.mood, signal));
+      let out;
+      if (opt.aug != null ? opt.aug : emoAug(W)) {
+        // 감정 바꾸기: 832×1216(노벨AI 보통 세로 크기)은 1024×1024보다 픽셀이 적어서 오푸스면 무료야
+        out = await naiLock(() => naiEmotion(raw, job.mood, signal, opt.extra));
+      } else {
+        // 새로 그리기: 기본 그림을 참조로 넣고, 같은 씨앗·같은 구도로 표정만 바꿔서 (참조 한 장이라 5 Anlas)
+        const prompt = join(W.furry ? 'fur dataset' : '', c.gender || '1other', 'solo', c.tags, 'adult', 'upper body', 'front view', 'looking at viewer', job.mood.g, opt.extra, 'simple background', 'white background', W.style);
+        const refs = [{ b64: await refB64(raw, W.model, 'base:' + rk), type: 'character&style', strength: EMO_REF }];
+        out = await naiLock(() => naiGen({ model: W.model, prompt, neg: join(NEG_PERSON, job.mood.ng || ''), w: PORTRAIT[0], h: PORTRAIT[1], refs, seed: W.seed && W.seed[c.id] }, signal));
+      }
       const cut = await cutout(out, W.crop[c.id]).catch(async () => ({ blob: await shrink(out, 920, true) }));
       await store(W, job.name, cut.blob);
       return;
@@ -703,7 +720,7 @@
     // 장소 배경
     const p = job.pid === 'room' ? { tags: (W.room && W.room.tags) || 'bedroom, indoors' } : job.pid === 'fest' ? { tags: W.fest.tags || 'festival, night' } : W.places.find((x) => x.id === job.pid);
     // ('background dataset'은 사진 같은 그림이 나와서 안 씀 — 그림체는 기준 그림의 스타일 참조로)
-    const prompt = join('no humans', 'scenery', p.tags, W.style, 'detailed background', 'wide shot');
+    const prompt = join('no humans', 'scenery', p.tags, opt.extra, W.style, 'detailed background', 'wide shot');
     const refs = [];
     const sr = await styleRef(W);
     if (sr) refs.push(sr);
@@ -1015,11 +1032,15 @@
     if (!el) return;
     const W = { chars: dr.chars, places: dr.places.length ? dr.places : [], styleFrom: dr.styleFrom, me: dr.me };
     const pics = dr.chars.length * (1 + MOODS.length) + dr.places.length + 2;
+    W.emoMode = dr.emoMode === 'aug' ? 'aug' : 'gen';
     const an = anlasOf(W);
     el.innerHTML = '<h2>💎 예상</h2><p>그림 <b>' + pics + '장</b> (인물마다 기본 1 + 표정 ' + MOODS.length + ', 장소 ' + (dr.places.length + 2) + ') · 약 <b>' + an + ' Anlas</b>' +
-      (an ? ' <small class="dim">(참조 그림 한 장당 ' + REF_ANLAS + ')</small>' : '') + '<br><small class="dim">표정은 오푸스면 무료 · 다 그리는 데 약 ' + Math.max(2, Math.round(pics * 12 / 60)) + '분 · 지금 남은 Anlas <span id="bAnlas2">…</span></small></p>' +
+      (an ? ' <small class="dim">(참조 그림 한 장당 ' + REF_ANLAS + ')</small>' : '') +
+      '<br><span class="seg" id="bEmo"><button type="button" data-em="gen" class="' + (W.emoMode === 'gen' ? 'on' : '') + '">표정 새로 그리기</button><button type="button" data-em="aug" class="' + (W.emoMode === 'aug' ? 'on' : '') + '">표정 감정 바꾸기 (무료)</button></span>' +
+      '<br><small class="dim">' + (W.emoMode === 'gen' ? '표정은 기본 그림을 참조로 새로 그려 (장당 ' + REF_ANLAS + ' Anlas, 얼굴이 덜 달라져)' : '표정은 감정 바꾸기라 오푸스면 무료 (가끔 과하게 나와)') + ' · 다 그리는 데 약 ' + Math.max(2, Math.round(pics * 12 / 60)) + '분 · 지금 남은 Anlas <span id="bAnlas2">…</span></small></p>' +
       (hasGrok() ? '<p class="dim small">✍️ 그림 프롬프트는 그록이 써.</p>' : '<p class="warn small">그록 키(XAI_KEY)가 아직 없어서, 그림 프롬프트는 노벨AI 글 AI가 대신 써.</p>');
     anlas('#bAnlas2');
+    el.querySelectorAll('#bEmo [data-em]').forEach((b) => (b.onclick = () => { dr.emoMode = b.dataset.em; saveDraft(); cost(); }));
   }
   function bind2() {
     const body = $('#bBody');
@@ -1085,6 +1106,7 @@
       styleFrom: sf,
       places: places.map((p, i) => ({ id: 'p' + (i + 1), e: (p.e || '📍').slice(0, 4), n: p.n.trim(), d: (p.d || '').trim() })),
       events,
+      emoMode: dr.emoMode === 'aug' ? 'aug' : 'gen',
       fest: lastEv ? { e: lastEv.e, n: lastEv.n, d: lastEv.d } : { e: '🎆', n: '특별한 밤', d: '' }, // 행사 배경 그림 하나 (마지막 행사로)
       art: {}, crop: {}, n: 0, plan: {}, pro: ['', '', ''], ready: false, made: Date.now(),
     };
@@ -1118,7 +1140,8 @@
     const u = k ? urlOf(W.id, k) : '';
     if (k && !u) ensure(W.id, k).then(() => drawGen()).catch(() => { });
     const st = k ? 'ok' : run ? 'run' : fail ? 'fail' : 'wait';
-    return '<button type="button" class="th ' + st + (j.kind === 'bg' ? ' wide' : '') + '" data-j="' + j.name + '" title="' + esc(j.label) + (fail ? ' — ' + esc(fail) : '') + '">' +
+    const sel = gen.selecting && gen.sel && gen.sel.has(j.name);
+    return '<button type="button" class="th ' + st + (j.kind === 'bg' ? ' wide' : '') + (gen.selecting ? ' pick' : '') + (sel ? ' sel' : '') + '" data-j="' + j.name + '" title="' + esc(j.label) + (fail ? ' — ' + esc(fail) : '') + '">' +
       (u ? '<img src="' + u + '" alt="">' : '<span class="ph">' + (run ? '<i class="spin"></i>' : fail ? '⚠️' : '·') + '</span>') + '<small>' + esc(j.kind === 'emo' ? j.mood.n : j.kind === 'base' ? '기본' : j.label) + '</small></button>';
   }
   function drawGen() {
@@ -1133,13 +1156,19 @@
       : planning ? (gen.pumping ? '📝 세계 정리하고 ✍️ 그림 프롬프트 쓰는 중… ' + (hasGrok() ? '(그록)' : '(노벨AI 글 AI)') : '세계 정리를 기다리는 중')
         : gen.running ? '🖌️ ' + esc(lab) + ' 그리는 중…' : gen.stop && c.done < c.total ? '⏸ 멈춤' : c.done >= c.total ? '✨ 다 됐어. 그림을 눌러서 크게 보거나 다시 만들 수 있어.' : Object.keys(gen.failed).length ? '⚠️ 못 그린 그림이 있어. 눌러서 다시 해 줘.' : '';
     const rows = [];
+    if (gen.manage || c.done >= c.total) {
+      const n = gen.sel ? gen.sel.size : 0;
+      rows.push('<div class="gsel">' + (gen.selecting
+        ? '<b>' + n + '장 골랐어</b> <small class="dim">그림이나 이름을 눌러서 골라</small><span class="gselb"><button type="button" class="mini" data-sel="all">전체</button><button type="button" class="mini" data-sel="none">해제</button><button type="button" class="mini" data-sel="cancel">그만</button><button type="button" class="btn main small" data-sel="go"' + (n ? '' : ' disabled') + '>🔄 다시 그리기</button></span>'
+        : '<button type="button" class="btn ghost small" data-sel="start">☑️ 여러 장 골라서 다시 그리기</button>') + '</div>');
+    }
     const tagB = (id) => '<button type="button" class="mini tagb" data-tags="' + id + '">🏷️ 태그</button>';
     rows.push('<div class="grow"><div class="gname"><b>' + esc(W.me.n || '나') + '</b><small>주인공</small>' + tagB('me') + '</div><div class="gthumbs"><span class="dim gnote">특별 장면에 같이 나올 때 이 태그로 그려</span></div></div>');
     W.chars.forEach((ch) => {
-      rows.push('<div class="grow"><div class="gname" style="--c:' + (ch.color || '#fff') + '"><b>' + esc(ch.n) + '</b><small>' + (ch.role === 'x' ? '조연' : '연애 상대') + '</small>' + tagB(ch.id) + '</div><div class="gthumbs">' +
+      rows.push('<div class="grow"><div class="gname" data-rowsel="' + ch.id + '" style="--c:' + (ch.color || '#fff') + '"><b>' + esc(ch.n) + '</b><small>' + (ch.role === 'x' ? '조연' : '연애 상대') + '</small>' + tagB(ch.id) + '</div><div class="gthumbs">' +
         c.jobs.filter((j) => j.cid === ch.id).map((j) => thumb(W, j)).join('') + '</div></div>');
     });
-    rows.push('<div class="grow"><div class="gname"><b>장소</b><small>그림체: ' + esc(W.styleFrom ? (W.styleFrom === 'me' ? W.me.n : (charOf(W, W.styleFrom) || {}).n || '') : '글로만') + '</small></div><div class="gthumbs">' + c.jobs.filter((j) => j.kind === 'bg').map((j) => thumb(W, j)).join('') + '</div></div>');
+    rows.push('<div class="grow"><div class="gname" data-rowsel="bg"><b>장소</b><small>그림체: ' + esc(W.styleFrom ? (W.styleFrom === 'me' ? W.me.n : (charOf(W, W.styleFrom) || {}).n || '') : '글로만') + '</small></div><div class="gthumbs">' + c.jobs.filter((j) => j.kind === 'bg').map((j) => thumb(W, j)).join('') + '</div></div>');
     $('#gList').innerHTML = rows.join('');
     const stop = $('#gStop'), goB = $('#gGo');
     stop.hidden = gen.manage || (!gen.pumping && c.done >= c.total);
@@ -1178,7 +1207,12 @@
         g.running = job.name;
         drawGen();
         g.ctrl = new AbortController();
-        try { await doJob(W, job, g.ctrl.signal); delete g.failed[job.name]; }
+        try {
+          await doJob(W, job, g.ctrl.signal, { extra: (g.extra || {})[job.name] || '', aug: (g.aug || {})[job.name] });
+          delete g.failed[job.name];
+          if (g.extra) delete g.extra[job.name];
+          if (g.aug) delete g.aug[job.name];
+        }
         catch (e) {
           if (e.name === 'AbortError') break;
           g.failed[job.name] = errMsg(e);
@@ -1196,11 +1230,77 @@
       if (!g.manage && c.done >= c.total && W.ready) K.toast('🎨 ' + W.title + ' 그림을 다 그렸어', 'good', 2500);
     }
   }
+  // ☑️ 여러 장 골라서 다시 그리기
+  function selAction(a) {
+    const W = gen.W;
+    if (a === 'start') { gen.selecting = true; gen.sel = new Set(); }
+    else if (a === 'cancel') { gen.selecting = false; gen.sel = null; }
+    else if (a === 'all') jobsOf(W).forEach((j) => gen.sel.add(j.name));
+    else if (a === 'none') gen.sel.clear();
+    else if (a === 'go') return redoMany(W, [...gen.sel]);
+    drawGen();
+  }
+  function baseAnlas(W, c) {
+    const sk = styleKey(W);
+    return (c.ref ? REF_ANLAS : 0) + (sk && (!c.ref || c.id !== W.styleFrom) ? REF_ANLAS : 0);
+  }
+  async function redoMany(W, names) {
+    const jobs = jobsOf(W).filter((j) => names.includes(j.name));
+    if (!jobs.length || gen.pumping && !gen.stop && gen.running) { if (jobs.length) K.toast('지금 그리는 게 끝나면 다시 눌러 줘', '', 2200); return; }
+    const bases = jobs.filter((j) => j.kind === 'base'), emos = jobs.filter((j) => j.kind === 'emo'), bgs = jobs.filter((j) => j.kind === 'bg');
+    // 기본 그림을 다시 그리면 그 인물 표정도 새 그림에 맞춰 다시
+    const extraEmos = [];
+    bases.forEach((b) => MOODS.forEach((m) => { const nm = b.cid + '_' + m.m; if (!names.includes(nm)) extraEmos.push(nm); }));
+    const emoCount = emos.length + extraEmos.length;
+    const st = styleKey(W) ? REF_ANLAS : 0;
+    const anGen = bases.reduce((n, b) => n + baseAnlas(W, charOf(W, b.cid)), 0) + bgs.length * st;
+    const box = K.modal('<h2>🔄 ' + (jobs.length + extraEmos.length) + '장 다시 그리기</h2>' +
+      '<p class="hint">' + [bases.length ? '기본 그림 ' + bases.length + '장' : '', emoCount ? '표정 ' + emoCount + '장' + (extraEmos.length ? ' (기본 그림에 맞춰 같이 ' + extraEmos.length + '장)' : '') : '', bgs.length ? '장소 ' + bgs.length + '장' : ''].filter(Boolean).join(' · ') + '</p>' +
+      (emoCount ? '<label class="fl">표정 그리는 방법<span class="seg" id="rmEmo"><button type="button" data-em="gen" class="on">새로 그리기 (장당 ' + REF_ANLAS + ' Anlas)</button><button type="button" data-em="aug">감정 바꾸기 (무료)</button></span></label><p class="hint small" id="rmEmoHint">기본 그림을 참조로 넣고 같은 구도로 표정만 바꿔서 새로 그려. 얼굴이 덜 달라져.</p>' : '') +
+      '<label class="fl">이번에만 더 넣을 태그 <small>영어, 쉼표로 · 고른 그림에만 들어가</small><input id="rmExtra" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="예: slight smile, closed mouth"></label>' +
+      '<p>예상 약 <b id="rmAn"></b> Anlas <small class="dim">· 지금 남은 Anlas <span id="rmLeft">…</span></small></p>' +
+      '<div class="mbtns"><button type="button" class="btn ghost" data-a="x">취소</button><button type="button" class="btn main" data-a="go">🔄 다시 그리기</button></div>', { box: 'small' });
+    let aug = false;
+    const showAn = () => { box.querySelector('#rmAn').textContent = String(anGen + (aug ? 0 : emoCount * REF_ANLAS)); };
+    showAn();
+    anlas('#rmLeft');
+    box.querySelectorAll('#rmEmo [data-em]').forEach((bt) => (bt.onclick = () => {
+      aug = bt.dataset.em === 'aug';
+      box.querySelectorAll('#rmEmo [data-em]').forEach((x) => x.classList.toggle('on', x === bt));
+      box.querySelector('#rmEmoHint').textContent = aug ? '기본 그림에서 표정만 바꿔. 무료지만 성격에 안 맞게 과하게 나올 수 있어.' : '기본 그림을 참조로 넣고 같은 구도로 표정만 바꿔서 새로 그려. 얼굴이 덜 달라져.';
+      showAn();
+    }));
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+    box.querySelector('[data-a=go]').onclick = () => {
+      const extra = cleanTags(box.querySelector('#rmExtra').value);
+      if (/[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(box.querySelector('#rmExtra').value)) { K.toast('태그는 영어로 적어 줘 (예: slight smile)', 'bad', 3000); return; }
+      K.closeModal();
+      gen.extra = gen.extra || {};
+      gen.aug = gen.aug || {};
+      jobs.forEach((j) => {
+        const k = W.art[j.name];
+        if (j.kind === 'base') { const rk = W.art[j.cid + '_raw']; delete W.art[j.cid + '_raw']; if (rk) drop(W.id, rk); }
+        delete W.art[j.name];
+        delete gen.failed[j.name];
+        if (k) drop(W.id, k);
+        if (extra) gen.extra[j.name] = extra;
+        if (j.kind === 'emo') gen.aug[j.name] = aug;
+      });
+      extraEmos.forEach((nm) => { gen.aug[nm] = aug; });
+      gen.selecting = false;
+      gen.sel = null;
+      A().touch();
+      gen.stop = false;
+      drawGen();
+      pump();
+      K.toast('🔄 ' + (jobs.length + extraEmos.length) + '장 다시 그리는 중', '', 2200);
+    };
+  }
   async function redo(W, name) {
     const j = jobsOf(W).find((x) => x.name === name);
     if (!j) return;
     if (j.kind === 'base' && W.chars.some((c) => c.id === j.cid) && MOODS.some((m) => W.art[j.cid + '_' + m.m])) {
-      if (!(await K.confirm('기본 그림을 다시 만들면 표정 ' + MOODS.length + '개도 새 그림에 맞춰 다시 만들어 (표정은 무료).', '다시 만들기', '취소'))) return;
+      if (!(await K.confirm('기본 그림을 다시 만들면 표정 ' + MOODS.length + '개도 새 그림에 맞춰 다시 만들어' + (emoAug(W) ? ' (표정은 무료).' : ' (표정은 새로 그려서 장당 ' + REF_ANLAS + ' Anlas).'), '다시 만들기', '취소'))) return;
     }
     const k = W.art[name];
     if (j.kind === 'base') { const rk = W.art[j.cid + '_raw']; delete W.art[j.cid + '_raw']; if (rk) drop(W.id, rk); }
@@ -1240,10 +1340,21 @@
     $('#gList').onclick = async (e) => {
       const tb = e.target.closest('[data-tags]');
       if (tb && gen) { editTags(gen.W, tb.dataset.tags); return; }
+      const sb = e.target.closest('[data-sel]');
+      if (sb && gen) { selAction(sb.dataset.sel); return; }
+      const rs = e.target.closest('[data-rowsel]');
+      if (rs && gen && gen.selecting) {
+        const names = jobsOf(gen.W).filter((j) => (rs.dataset.rowsel === 'bg' ? j.kind === 'bg' : j.cid === rs.dataset.rowsel)).map((j) => j.name);
+        const all = names.every((x) => gen.sel.has(x));
+        names.forEach((x) => (all ? gen.sel.delete(x) : gen.sel.add(x)));
+        drawGen();
+        return;
+      }
       const b = e.target.closest('[data-j]');
       if (!b || !gen) return;
       const W = gen.W, name = b.dataset.j, j = jobsOf(W).find((x) => x.name === name);
       if (!j) return;
+      if (gen.selecting) { gen.sel.has(name) ? gen.sel.delete(name) : gen.sel.add(name); drawGen(); return; }
       const k = W.art[name];
       if (!k) {
         if (gen.running === name) return;

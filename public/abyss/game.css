@@ -361,3 +361,12 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .erow .ed { grid-column: 1 / -1; width: 100%; box-sizing: border-box; }
 .erow .eunit { font-size: 13px; color: #9fc3e3; white-space: nowrap; }
 .erow .eday { width: 100%; box-sizing: border-box; }
+/* ☑️ 여러 장 골라서 다시 그리기 */
+.gsel { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 10px; }
+.gsel .gselb { display: flex; gap: 6px; margin-left: auto; align-items: center; }
+.th.pick { position: relative; }
+.th.pick::after { content: ''; position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .7); background: rgba(0, 0, 0, .35); }
+.th.sel { outline: 3px solid #ffd36b; outline-offset: -3px; }
+.th.sel::after { background: #ffd36b; border-color: #ffd36b; content: '✔'; color: #3a2a00; font-size: 12px; line-height: 18px; text-align: center; font-weight: 700; }
+#gList.selecting .gname[data-rowsel], .gname[data-rowsel] { cursor: pointer; }
+#bEmo { margin-top: 6px; display: inline-flex; }
