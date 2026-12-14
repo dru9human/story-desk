@@ -497,7 +497,6 @@
     '- partner: start with the partner\'s gender tag, then their appearance tags (from partner.tags or partner.look), expression, pose and action. Tags only.',
     '- me: only when both is true: the player\'s gender tag, appearance and action. Otherwise "".',
     '- If partner.own_tags (or me.own_tags) is true, that person\'s appearance tags are added automatically: in "partner" (or "me") write only the gender tag, expression, pose and action. Do not repeat or change their appearance.',
-    '- Keep it tender and non-explicit: kissing, hugging, holding hands, leaning on a shoulder, blushing are fine. No nudity, no sexual acts, no sexual body focus.',
     '- Everyone is an adult; never use childlike tags.',
     '- orient: "landscape" for most scenes, "portrait" for a close single-person moment.',
     '- caption: a short Korean caption for the photo album (at most 20 characters), e.g. "관측창에서 첫 키스".',
