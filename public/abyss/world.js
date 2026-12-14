@@ -37,7 +37,7 @@
   const PORTRAIT = [832, 1216], LAND = [1216, 832];
   const COLORS = ['#f2b77c', '#7ee0c8', '#b9a7ff', '#ff8f8f', '#9fd16b', '#ffd166', '#8fc7ff', '#f7a8d8'];
   const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-  const MAX_CHARS = 6, MIN_PLACES = 3, MAX_PLACES = 10, ADULT = 19;
+  const MAX_CHARS = 7, MIN_PLACES = 3, MAX_PLACES = 10, ADULT = 19;
   const DRAFT_KEY = 'ab_draft', CACHE = 'abyss-art-v1';
   const REF_ANLAS = 5; // 정밀 참조 한 장당 Anlas
 
@@ -540,14 +540,15 @@
     return out;
   }
 
-  async function planGame(W, signal) {
+  // 세계 정리 글: 인물 몇 명 몫을 한 번에 (withPro면 프롤로그도)
+  function planUser(W, chars, withPro, others) {
     const me = W.me.n;
-    const sys = '너는 연애 시뮬레이션 게임의 세계를 짜는 기획자야. 요청한 형식만 정확히 써. 한국어로만 써.';
     const pl = W.places.map((p) => p.id + ' ' + p.n + (p.d ? ' (' + p.d + ')' : '')).join('\n');
-    const cs = W.chars.map((c) => c.id + ' ' + c.n + ' · ' + c.age + '살 · ' + (c.role === 'x' ? '조연(연애 상대 아님)' : '연애 상대') +
+    const cs = chars.map((c) => c.id + ' ' + c.n + ' · ' + c.age + '살 · ' + (c.role === 'x' ? '조연(연애 상대 아님)' : '연애 상대') +
       '\n  생김새: ' + (c.look || '(그림 참고)') + '\n  성격·말투: ' + oneLine(c.sheet, 400) + (c.rel ? '\n  ' + wa(me) + '의 관계: ' + oneLine(c.rel, 120) : '')).join('\n');
     const user = '[세계] ' + W.title + '\n' + W.text.slice(0, 2500) + '\n\n[주인공] ' + me + ': ' + oneLine((W.me.look || '') + ' ' + (W.me.about || ''), 300) +
       '\n\n[장소]\n' + pl + '\n\n[21일째 밤 행사] ' + W.fest.n + (W.fest.d ? ' — ' + W.fest.d : '') + '\n\n[등장인물]\n' + cs + '\n\n' +
+      (others.length ? '(이 세계에는 ' + others.map((c) => c.n).join('·') + '도 있어. 이번엔 위 인물들만 써.)\n\n' : '') +
       '각 인물이 하루 중 어디에 있는지와 게임에 쓸 정보를 정해 줘. 장소는 위 번호(p1 같은 것)로만 써.\n' +
       '[출력 형식] 인물마다 아래 일곱 줄을, 인물 번호를 앞에 붙여서 써:\n' +
       'c1 일정: 아침 p? | 낮 p? | 밤 p?   (조연은 안 보이는 시간에 \'없음\')\n' +
@@ -556,12 +557,23 @@
       'c1 좋아함: 좋아하는 것들 / 싫어함: 싫어하는 것들\n' +
       'c1 소개: 지금 ' + wa(me) + ' 어떤 사이인지 한 문장\n' +
       'c1 기억: 처음부터 ' + wa(me) + ' 있었던 일 한 문장 (설정과 맞게)\n' +
-      'c1 호감: 0~35 사이 숫자 (처음 보는 사이면 0~5, 아는 사이면 8~15, 오랜 친구면 20~30)\n' +
-      '모든 인물을 다 쓴 다음 마지막에:\n' +
-      '프롤로그1: 이 세계를 소개하는 두세 문장\n' +
-      '프롤로그2: ' + iga(me) + ' 누구이고 지금 어떤 처지인지 두 문장 (' + me + '의 시점으로, \'나는\'으로 시작)\n' +
-      '프롤로그3: 21일 뒤 「' + W.fest.n + '」 이야기와 설렘을 담은 두 문장';
-    const r = await A().ai(sys, user, { tok: 2000, temp: 0.6 });
+      'c1 호감: 0~35 사이 숫자 (처음 보는 사이면 0~5, 아는 사이면 8~15, 오랜 친구면 20~30)' +
+      (withPro ? '\n모든 인물을 다 쓴 다음 마지막에:\n' +
+        '프롤로그1: 이 세계를 소개하는 두세 문장\n' +
+        '프롤로그2: ' + iga(me) + ' 누구이고 지금 어떤 처지인지 두 문장 (' + me + '의 시점으로, \'나는\'으로 시작)\n' +
+        '프롤로그3: 21일 뒤 「' + W.fest.n + '」 이야기와 설렘을 담은 두 문장' : '');
+    return user;
+  }
+  async function planGame(W, signal) {
+    const sys = '너는 연애 시뮬레이션 게임의 세계를 짜는 기획자야. 요청한 형식만 정확히 써. 한국어로만 써.';
+    // 인물이 많으면 글이 길어져 끝이 잘릴 수 있어서 두 번에 나눠 씀 (프롤로그는 첫 번째에)
+    const n = W.chars.length, half = Math.ceil(n / 2);
+    const groups = n > 4 ? [W.chars.slice(0, half), W.chars.slice(half)] : [W.chars];
+    let text = '';
+    for (let i = 0; i < groups.length; i++) {
+      const r = await A().ai(sys, planUser(W, groups[i], i === 0, W.chars.filter((c) => !groups[i].includes(c))), { tok: 2000, temp: 0.6 });
+      text += '\n' + r.text;
+    }
     const ids = new Set(W.places.map((p) => p.id));
     const slotOf = (v, allowNone) => {
       const out = [null, null, null];
@@ -575,7 +587,7 @@
       return out;
     };
     W.pro = W.pro || ['', '', ''];
-    r.text.split('\n').forEach((raw) => {
+    text.split('\n').forEach((raw) => {
       const l = raw.trim().replace(/^[-*•\s]+/, '');
       let m = l.match(/^(c\d+)\s*(일정|가끔|한줄|좋아함|소개|기억|호감)\s*[:：]\s*(.*)$/i);
       if (m) {
