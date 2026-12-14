@@ -3,7 +3,9 @@
         → 📝 세계 정리(노벨AI 글 AI: 일정·프롤로그) + ✍️ 그림 프롬프트(그록) → 🎨 그림(노벨AI) → 게임 시작
    그림은 전부 노벨AI가 그려:
      · 기본 그림: 정밀 참조로 인물 레퍼런스를 따라 그림 (그림체 기준 인물이 따로 있으면 그 그림체로)
-     · 표정 6개: 감독 도구 '감정'으로 기본 그림의 표정만 바꿈 (오푸스면 1024×1024 이하 무료)
+     · 표정 6개: 얼굴만 고쳐 그리기 — AI가 기본 그림을 보고 특징·인물별 감정 표현·눈/입 위치를 뽑고(c.fx),
+       노벨AI 인페인팅으로 눈·눈썹·입만 다시 그려 원본에 붙임. 바탕은 기본 그림과 같은 모양으로 지우고, AI가 원본과 비교해 검수
+       (예전 방식도 남아 있음: 전체를 새로 그리기 / 감독 도구 '감정')
      · 장소: 정밀 참조 '그림체'만 — 기준 인물 그림에서 그림체만 가져옴
      · 특별 장면: 대화 AI가 '장면:'을 적으면 그록이 최근 대화를 읽고 프롬프트를 쓰고, 상대 인물을 참조로 그림
    그록 키(XAI_KEY)가 없으면 프롬프트는 노벨AI 글 AI가 대신 써. 키는 서버에만 있어. */
@@ -23,7 +25,7 @@
   ];
   // 표정을 새로 그릴 때 기본 그림을 참조로 넣는 세기 (얼굴은 닮게, 표정은 바뀌게)
   const EMO_REF = 0.75;
-  // 표정 그리는 방법: 'gen' 새로 그리기(기본 그림 참조, 장당 5 Anlas) / 'aug' 감정 바꾸기(무료). 예전 세계는 감정 바꾸기
+  // 표정 그리는 방법: 'paint' 얼굴만 고쳐 그리기(인페인팅) / 'gen' 새로 그리기(기본 그림 참조, 장당 5 Anlas) / 'aug' 감정 바꾸기(무료). 예전 세계는 감정 바꾸기
   const emoAug = (W) => (W.emoMode ? W.emoMode === 'aug' : true);
   // 노벨AI 그림 모델 (노벨AI 웹 화면과 같은 기본값)
   const NMODEL = {
@@ -233,20 +235,29 @@
     return out;
   }
   // 흰 바탕 지우기: 위·양옆 가장자리에서 바탕색과 비슷한 곳을 따라 들어가며 투명하게 (아래는 몸이 잘려 있어서 안 건드림)
-  async function cutout(blob, crop) {
+  // like(기본 그림)를 주면 바탕을 like에서 찾아서 똑같은 모양으로 지움 → 표정을 바꿔 껴도 가장자리·위치가 같아
+  async function cutout(blob, crop, like) {
     const im = await bitmapOf(blob), W = im.width, H = im.height;
     const c = canvas(W, H), g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(im, 0, 0);
     release(im);
     const id = g.getImageData(0, 0, W, H), d = id.data;
+    let sd = d; // 바탕을 찾을 그림
+    if (like) {
+      try {
+        const lm = await bitmapOf(like);
+        if (lm.width === W && lm.height === H) { const lc = canvas(W, H), lg = lc.getContext('2d', { willReadFrequently: true }); lg.drawImage(lm, 0, 0); sd = lg.getImageData(0, 0, W, H).data; }
+        release(lm);
+      } catch (e) { }
+    }
     let r = 0, gg = 0, b = 0, n = 0;
-    const take = (x, y) => { const i = (y * W + x) * 4; r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; };
+    const take = (x, y) => { const i = (y * W + x) * 4; r += sd[i]; gg += sd[i + 1]; b += sd[i + 2]; n++; };
     for (let x = 0; x < W; x += 3) { take(x, 0); take(x, 1); }
     for (let y = 0; y < H * 0.5; y += 3) { take(0, y); take(W - 1, y); }
     r /= n; gg /= n; b /= n;
     const TH = 46 * 46, bg = new Uint8Array(W * H), q = new Int32Array(W * H);
     let qh = 0, qt = 0;
-    const near = (p) => { const i = p * 4, dr = d[i] - r, dg = d[i + 1] - gg, db = d[i + 2] - b; return dr * dr + dg * dg + db * db < TH; };
+    const near = (p) => { const i = p * 4, dr = sd[i] - r, dg = sd[i + 1] - gg, db = sd[i + 2] - b; return dr * dr + dg * dg + db * db < TH; };
     const push = (p) => { if (!bg[p] && near(p)) { bg[p] = 1; q[qt++] = p; } };
     for (let x = 0; x < W; x++) push(x);
     for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
@@ -315,8 +326,23 @@
       parameters.director_reference_strength_values = refs.map((x) => (x.strength == null ? 1 : x.strength));
       parameters.director_reference_secondary_strength_values = refs.map(() => 0);
     }
+    if (o.infill) {
+      // 가린 곳만 다시 그리기: 흰 곳만 바뀌고, 나머지는 원본 그대로 (노벨AI 인페인팅 모델)
+      const st = Math.max(0.2, Math.min(1, +o.infill.st || 0.65));
+      parameters.image = o.infill.image;
+      parameters.mask = o.infill.mask;
+      parameters.add_original_image = true;
+      parameters.noise = 0;
+      parameters.extra_noise_seed = seed;
+      parameters.inpaintImg2ImgStrength = st;
+      if (st < 1) parameters.img2img = { strength: st, color_correct: true }; // 세기를 낮출 때는 이 칸으로 (노벨AI 화면과 같게)
+      delete parameters.image_format;
+      return { input: base, model: inpaintModel(o.model), action: 'infill', parameters, ...(modern ? { use_new_shared_trial: true } : {}) };
+    }
     return { input: base, model: o.model, action: 'generate', parameters, ...(modern ? { use_new_shared_trial: true } : {}) };
   }
+  // V5 Curated는 아직 자기 인페인팅 모델이 없어서 V4.5 Curated 것을 씀 (노벨AI 화면과 같게)
+  const inpaintModel = (m) => (/^nai-diffusion-5-curated/.test(m) ? 'nai-diffusion-4-5-curated-inpainting' : /-inpainting$/.test(m) ? m : m + '-inpainting');
   function sniff(u) {
     if (u.length > 8 && u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0x47) return 'image/png';
     if (u.length > 12 && u[0] === 0x52 && u[1] === 0x49 && u[2] === 0x46 && u[3] === 0x46 && u[8] === 0x57 && u[9] === 0x45) return 'image/webp';
@@ -457,7 +483,9 @@
     opt = opt || {};
     if (hasGrok()) {
       const model = await grokModel();
-      const body = { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: opt.temp == null ? 0.5 : opt.temp, max_tokens: opt.tok || 3000, response_format: { type: 'json_object' } };
+      const imgs = (opt.images || []).filter(Boolean);
+      const content = imgs.length ? [{ type: 'text', text: user }].concat(imgs.map((b) => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + b, detail: 'high' } }))) : user;
+      const body = { model, messages: [{ role: 'system', content: system }, { role: 'user', content }], temperature: opt.temp == null ? 0.5 : opt.temp, max_tokens: opt.tok || 3000, response_format: { type: 'json_object' } };
       if (!noEffort.has(model)) body.reasoning_effort = 'low'; // 프롬프트 한 장에 오래 생각할 필요 없어
       const send = () => A().call('/api/ai/grok/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: opt.signal });
       let res = await send();
@@ -468,13 +496,14 @@
         else break;
         res = await send();
       }
-      if (!res.ok) throw await textError(res, '그록');
+      if (!res.ok) { const er = await textError(res, '그록'); if (imgs.length && !er.badKey && (res.status === 400 || res.status === 404 || res.status === 415 || res.status === 422)) er.noVision = true; throw er; }
       const d = await res.json().catch(() => null);
       const msg = d && d.choices && d.choices[0] && d.choices[0].message;
       const text = msg ? (Array.isArray(msg.content) ? msg.content.map((p) => (p && p.text) || '').join('') : String(msg.content || '')) : '';
       if (!text.trim()) throw new Error('그록이 빈 대답을 보냈어. 다시 해 줘.');
       return readJson(text);
     }
+    if ((opt.images || []).length) throw Object.assign(new Error('그림을 볼 수 있는 AI(그록)가 없어.'), { noVision: true });
     const r = await A().ai(system, user + '\n\nJSON 객체 하나만 출력해. 다른 말은 쓰지 마.', { tok: Math.min(2048, opt.tok || 1800), temp: 0.3 });
     return readJson(r.text);
   }
@@ -666,7 +695,7 @@
     const st = !!styleKey(W);
     W.chars.forEach((c) => { if (c.ref) n += REF_ANLAS; if (st && (!c.ref || c.id !== W.styleFrom)) n += REF_ANLAS; });
     n += (W.places.length + 2) * (st ? REF_ANLAS : 0);
-    if (!emoAug(W)) n += W.chars.length * MOODS.length * REF_ANLAS;
+    if (!emoAug(W)) n += W.chars.length * MOODS.length * (W.emoMode === 'paint' ? paintCostOf(W) : REF_ANLAS);
     return n;
   }
   async function store(W, name, blob) {
@@ -696,7 +725,8 @@
       await store(W, c.id + '_raw', raw.size <= 1_650_000 ? raw : await shrink(raw, 1216, false));
       await store(W, c.id + '_n', cut.blob);
       // 기본 그림이 바뀌면 표정도 다시 (공짜)
-      MOODS.forEach((m) => { const k = W.art[c.id + '_' + m.m]; if (k) { delete W.art[c.id + '_' + m.m]; drop(W.id, k); } });
+      MOODS.forEach((m) => { const nm = c.id + '_' + m.m, k = W.art[nm]; if (k) { delete W.art[nm]; drop(W.id, k); } dropCand(W, nm); if (W.chk) delete W.chk[nm]; });
+      delete c.fx; // 얼굴 위치·특징은 새 그림에서 다시 살펴봄
       return;
     }
     if (job.kind === 'emo') {
@@ -704,7 +734,20 @@
       if (!rk) throw new Error(c.n + '의 기본 그림이 먼저 있어야 해.');
       const raw = await artBlob(W.id, rk);
       let out;
-      if (opt.aug != null ? opt.aug : emoAug(W)) {
+      const mode = opt.mode || emoModeOf(W);
+      if (mode === 'paint') {
+        // 얼굴만 고쳐 그리기: 눈·눈썹·입만 다시 그리고 검수까지
+        if (!fxReady(c)) throw new Error('얼굴 위치를 먼저 확인해 줘 (🧪 표정 고쳐 그리기).');
+        if (opt.extra) opt = Object.assign({}, opt);
+        const r = await paintChecked(W, c, job.mood.m, signal, { extra: opt.extra });
+        await store(W, job.name, r.blob);
+        W.chk = W.chk || {};
+        if (r.ok === false) W.chk[job.name] = r.why; else delete W.chk[job.name];
+        dropCand(W, job.name);
+        return;
+      }
+      if (W.chk) delete W.chk[job.name];
+      if (mode === 'aug') {
         // 감정 바꾸기: 832×1216(노벨AI 보통 세로 크기)은 1024×1024보다 픽셀이 적어서 오푸스면 무료야
         out = await naiLock(() => naiEmotion(raw, job.mood, signal, opt.extra));
       } else {
@@ -727,6 +770,301 @@
     const raw = await naiLock(() => naiGen({ model: W.model, prompt, neg: NEG_NOBODY, w: LAND[0], h: LAND[1], refs }, signal));
     await store(W, job.name, raw.size <= 900_000 ? raw : await shrink(raw, 1216, false));
   }
+
+  /* ───────── 얼굴만 고쳐 그리기 (표정) ─────────
+     ① AI가 기본 그림을 직접 보고 특징·지킬 태그·인물별 감정 표현·눈/입 위치를 뽑아 (c.fx)
+     ② 노벨AI 인페인팅으로 눈·눈썹·입(부끄러움은 볼까지)만 다시 그려서 원본에 붙이고
+     ③ 바탕은 기본 그림과 똑같은 모양으로 지워서 위치·크기·가장자리가 같고
+     ④ 원본과 비교해 검수 → 틀리면 한 번만 다시 그림 (그래도 틀리면 ⚠️로 표시) */
+  const PAINT_ANLAS = 0; // 재 보기 전 어림값: 노벨AI 안내로는 오푸스면 얼굴만 고쳐 그리기(1024 이하)는 무료
+  const PAINT_RETRY = 1; // 검수에서 틀렸을 때 다시 그리는 횟수
+  // 이모티콘·개그 만화 같은 표현 막기
+  const FACE_NEG = 'chibi, super deformed, emoji, sticker, anger vein, exclamation mark, sweatdrop, flying sweatdrops, spoken heart, emphasis lines, streaming tears, waterfall tears, comical tears, @_@, >_<, extra eyes, thick outline';
+  const PAINT_DEF = {
+    h: { tags: 'light smile', st: 0.62 }, b: { tags: 'light blush, embarrassed, looking away', st: 0.58 }, s: { tags: 'sad, downcast eyes, slight frown', st: 0.6 },
+    o: { tags: 'surprised, raised eyebrows, parted lips', st: 0.72 }, w: { tags: 'worried, furrowed brow, uneasy', st: 0.6 }, a: { tags: 'angry, glaring, furrowed brow, closed mouth', st: 0.65 },
+  };
+  const MOOD_EN = { h: 'happy', b: 'embarrassed / shy', s: 'sad', o: 'surprised', w: 'worried / uneasy', a: 'angry' };
+  const emoModeOf = (W) => W.emoMode || 'aug'; // 'paint' 얼굴만 고쳐 그리기 · 'gen' 새로 그리기 · 'aug' 감정 바꾸기
+  const fxReady = (c) => !!(c && c.fx && c.fx.ok && (c.fx.box.le || c.fx.box.re || c.fx.box.mo));
+
+  const FX_SYS = [
+    'You prepare expression sprites for ONE character of a dating-sim game. You get the character\'s BASE portrait (the absolute reference for looks and art style) and their personality notes. Return ONLY one JSON object:',
+    '{"features":[{"ko":"","tag":""}],"keep":"","avoid":"","eyes":{"left":{"box":[0,0,0,0],"change":true},"right":{"box":[0,0,0,0],"change":true}},"mouth":{"box":[0,0,0,0]},"moods":{"h":{"ko":"","tags":""},"b":{"ko":"","tags":""},"s":{"ko":"","tags":""},"o":{"ko":"","tags":""},"w":{"ko":"","tags":""},"a":{"ko":"","tags":""}}}',
+    '- features: up to 8 FIXED traits of the face and head that make this character recognizable and must never change with emotion: eye color and iris/pupil design, an eye with no iris or a blind white eye, eyes that are always closed, large solid black eyes, eyebrow color or fur tufts, nose or muzzle shape, fangs and teeth, scars, whiskers, fur or skin markings, ear shape, hair, hat / helmet / mask / accessories. "ko": a short Korean phrase. "tag": 1-4 English tags. List only what is really visible in the picture. Never symmetrize or "normalize" an asymmetric or unusual trait.',
+    '- keep: comma-separated English tags that restate those traits for the image model (at most 14), e.g. "red eyes, slit pupils, scar across eye, fangs". avoid: tags for what must NOT appear on this character (at most 8), e.g. "open eyes" for always-closed eyes, "eyebrows" when the original has none.',
+    '- eyes.left is the eye on the LEFT side of the image, eyes.right the one on the RIGHT side. box = [x0, y0, x1, y1] in 0-1000 image coordinates (x grows to the right, y grows downward, measured on the whole picture), covering that eye with its eyelids and eyebrow. mouth.box covers the mouth and lips (with visible teeth), not the nose. If an eye is hidden (hair, eyepatch, helmet) use null for its box.',
+    '- change: false for an eye whose special design would be destroyed by redrawing it (a blind white eye, an eye under a patch); true otherwise. Always-closed eyes: change true, but they stay closed in every mood.',
+    '- moods: h happy, b embarrassed/shy, s sad, o surprised, w worried/uneasy, a angry. For each one decide how THIS character would show it, from their personality, way of speaking and behavior. Examples: proud → hides embarrassment and feigns calm; rough and aggressive → a sharp, confident grin even when happy; bright and friendly → an open, natural smile; calm and mature → restrained sadness and surprise; mischievous → stays sly even when flustered; instinctive and blunt → shows surprise, sadness and anger directly. "ko": one short Korean sentence describing the look. "tags": 3-7 English Danbooru-style expression tags (eyes, eyelids, eyebrows, mouth, blush) for NovelAI inpainting of the eyes and mouth.',
+    '- Style: an immersive dating-sim standing portrait, never emoji or gag manga. No big or glassy tears (for sadness at most "teary eyes", and only if this character would cry), no anger veins, sweat drops or symbols, no blank white saucer eyes, no heavy blush. Do not make the character cuter or softer than they are. But every mood must still be clearly readable and different from the others (worried must not look angry).',
+    '- Respect the fixed traits inside the mood tags: if the eyes are always closed, express with eyebrows and mouth and include "closed eyes"; if the mouth opens, fangs stay ("fangs"); never add eyebrows or eyelashes the original lacks.',
+    '- English tags only in "tag", "keep", "avoid" and "tags"; Korean only in "ko".',
+  ].join('\n');
+  const CHK_SYS = [
+    'You check one expression sprite of a dating-sim character. Image 1 is the ORIGINAL face (the reference). Image 2 is the EDITED face. Only the eyes, eyelids, eyebrows, mouth and cheeks were allowed to change. Return ONLY one JSON object: {"problems":[],"weak":false}',
+    '- problems: short Korean phrases (at most 3), one for each real defect in Image 2 compared with Image 1: the number or position of eyes changed; iris color or iris/pupil design changed; an iris or pupil appeared in an eye that had none; always-closed eyes opened; eyebrows or eyelashes were added that the original lacks; the nose disappeared; fangs or teeth structure, scars, markings, hat, helmet, mask or accessories were lost or altered; the eyes or mouth are drawn in a different art style (line weight, shading); manga symbols, huge or glassy tears, anger marks; the face structure changed; duplicated or broken features. Leave it empty when Image 2 is fine. Do not report the intended change of expression itself.',
+    '- weak: true when the expression is hardly different from the original or does not read as the intended emotion.',
+  ].join('\n');
+
+  async function rawCanvas(blob, w, h) {
+    const im = await bitmapOf(blob), c = canvas(w || im.width, h || im.height);
+    c.getContext('2d', { willReadFrequently: true }).drawImage(im, 0, 0, c.width, c.height);
+    release(im);
+    return c;
+  }
+  // 그림(또는 그 일부)을 AI한테 보여 줄 작은 JPEG으로
+  async function jpegB64(cv, rect, max) {
+    const r = rect || { x: 0, y: 0, w: cv.width, h: cv.height }, k = Math.min(1, (max || 1024) / Math.max(r.w, r.h));
+    const o = canvas(Math.max(1, Math.round(r.w * k)), Math.max(1, Math.round(r.h * k))), g = o.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, o.width, o.height);
+    g.drawImage(cv, r.x, r.y, r.w, r.h, 0, 0, o.width, o.height);
+    return b64(await toBlob(o, 'image/jpeg', 0.86));
+  }
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  // AI가 준 상자 → 0~1 비율 [x0,y0,x1,y1] (이상하면 null)
+  function normBox(b) {
+    if (!Array.isArray(b) || b.length !== 4 || b.some((v) => !Number.isFinite(+v))) return null;
+    let v = b.map(Number);
+    const k = v.every((x) => x <= 1.0001) ? 1 : 1000;
+    v = v.map((x) => clamp01(x / k));
+    const x0 = Math.min(v[0], v[2]), x1 = Math.max(v[0], v[2]), y0 = Math.min(v[1], v[3]), y1 = Math.max(v[1], v[3]);
+    const w = x1 - x0, h = y1 - y0;
+    if (w < 0.015 || h < 0.01 || w > 0.6 || h > 0.4) return null;
+    return [x0, y0, x1, y1].map((x) => Math.round(x * 10000) / 10000);
+  }
+  // 상자를 못 받았을 때의 어림값: 흰 바탕이 아닌 곳의 맨 위(머리)에서부터 짐작
+  function guessBoxes(cv) {
+    const W = cv.width, H = cv.height, d = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const far = (x, y) => { const i = (y * W + x) * 4, a = d[i] - d[0], b = d[i + 1] - d[1], c = d[i + 2] - d[2]; return a * a + b * b + c * c > 46 * 46; };
+    let top = -1;
+    for (let y = 0; y < H && top < 0; y += 4) { let n = 0; for (let x = 0; x < W; x += 4) if (far(x, y)) n++; if (n >= 3) top = y; }
+    if (top < 0) top = Math.round(H * 0.12);
+    const xs0 = [], xs1 = [];
+    for (let y = top + Math.round(H * 0.1); y < top + Math.round(H * 0.22) && y < H; y += 6) {
+      let a = -1, b = -1;
+      for (let x = 0; x < W; x += 3) if (far(x, y)) { if (a < 0) a = x; b = x; }
+      if (a >= 0) { xs0.push(a); xs1.push(b); }
+    }
+    const med = (a) => (a.length ? a.slice().sort((p, q) => p - q)[a.length >> 1] : null);
+    const x0 = med(xs0), x1 = med(xs1);
+    const cx = x0 == null ? 0.5 : (x0 + x1) / 2 / W, hw = Math.max(0.22, Math.min(0.55, x0 == null ? 0.36 : (x1 - x0) / W));
+    const ey = top / H + 0.16, my = top / H + 0.235, ew = hw * 0.2;
+    const eye = (s) => [cx + s * hw * 0.22 - ew, ey - 0.035, cx + s * hw * 0.22 + ew, ey + 0.025].map(clamp01);
+    return { le: eye(-1), re: eye(1), mo: [cx - hw * 0.2, my - 0.02, cx + hw * 0.2, my + 0.025].map(clamp01) };
+  }
+  // ① 살펴보기: 기본 그림 + 성격 → 특징·지킬 태그·감정 표현·눈/입 위치
+  async function analyze(W, c, signal) {
+    const rk = W.art[c.id + '_raw'];
+    if (!rk) throw new Error(c.n + '의 기본 그림이 먼저 있어야 해.');
+    const cv = await rawCanvas(await artBlob(W.id, rk));
+    const info = { name: c.n, personality_and_speech: oneLine(c.sheet, 1500), in_love: oneLine(c.love || '', 400), look_notes: oneLine(c.look || '', 400), image_tags: join(c.gender, c.tags), anthro_world: !!W.furry };
+    let j, seen = true;
+    try { j = await pjson(FX_SYS, JSON.stringify(info, null, 1), { tok: 2500, temp: 0.3, signal, images: [await jpegB64(cv, null, 1024)] }); }
+    catch (e) {
+      if (e.name === 'AbortError' || !e.noVision) throw e;
+      seen = false; // 그림을 못 보는 AI면 글만 보고 (위치는 어림값)
+      j = await pjson(FX_SYS, JSON.stringify(info, null, 1) + '\n\n(The picture is NOT available: use only the notes above, and set every box to null.)', { tok: 2000, temp: 0.3, signal });
+    }
+    const fx = { v: 1, seen, feats: [], keep: '', avoid: '', box: { le: null, re: null, mo: null }, on: { le: true, re: true, mo: true }, moods: {}, ok: false, guess: false };
+    (Array.isArray(j.features) ? j.features : []).slice(0, 8).forEach((f) => { const ko = oneLine(f && f.ko, 60), tag = safeTags(f && f.tag).slice(0, 4).join(', '); if (ko || tag) fx.feats.push({ ko, tag }); });
+    fx.keep = safeTags(j.keep).slice(0, 14).join(', ');
+    fx.avoid = tagList(j.avoid).slice(0, 8).join(', ');
+    const ey = j.eyes || {};
+    fx.box.le = normBox(ey.left && ey.left.box);
+    fx.box.re = normBox(ey.right && ey.right.box);
+    fx.box.mo = normBox(j.mouth && j.mouth.box);
+    if (ey.left && ey.left.change === false) fx.on.le = false;
+    if (ey.right && ey.right.change === false) fx.on.re = false;
+    const b = fx.box, eyeY = b.le ? (b.le[1] + b.le[3]) / 2 : b.re ? (b.re[1] + b.re[3]) / 2 : null, moY = b.mo ? (b.mo[1] + b.mo[3]) / 2 : null;
+    const hidden = { le: !!(ey.left && ey.left.box === null), re: !!(ey.right && ey.right.box === null) };
+    // 상자가 없거나 말이 안 되면(입이 눈보다 위 등) 어림값으로
+    if ((!b.le && !b.re) || !b.mo || (eyeY != null && moY != null && moY <= eyeY) || (b.le && b.re && b.le[0] > b.re[0])) {
+      const gb = guessBoxes(cv);
+      fx.box = { le: hidden.le && seen ? null : gb.le, re: hidden.re && seen ? null : gb.re, mo: gb.mo };
+      fx.guess = true;
+    }
+    MOODS.forEach((m) => {
+      const x = (j.moods || {})[m.m] || {}, tags = safeTags(x.tags).slice(0, 8).join(', ');
+      fx.moods[m.m] = { ko: oneLine(x.ko, 90), tags: tags || PAINT_DEF[m.m].tags, st: PAINT_DEF[m.m].st };
+    });
+    c.fx = fx;
+    A().touch();
+    return fx;
+  }
+  // 얼굴 둘레 네모 (원본 픽셀). 노벨AI '집중 인페인팅'처럼 이 네모만 잘라 키워서 고쳐 그리고 다시 줄여 붙임
+  const PAINT_SIDE = 1024;
+  function paintView(fx, iw, ih) {
+    const bs = ['le', 're', 'mo'].map((k) => fx.box[k]).filter(Boolean);
+    const x0 = Math.min(...bs.map((b) => b[0])) * iw, y0 = Math.min(...bs.map((b) => b[1])) * ih, x1 = Math.max(...bs.map((b) => b[2])) * iw, y1 = Math.max(...bs.map((b) => b[3])) * ih;
+    const s = Math.round(Math.min(iw, ih, Math.max((x1 - x0) * 2.4, (y1 - y0) * 2.4, iw * 0.45)));
+    return { x: Math.round(Math.max(0, Math.min(iw - s, (x0 + x1) / 2 - s / 2))), y: Math.round(Math.max(0, Math.min(ih - s, (y0 + y1) / 2 - s / 2))), s };
+  }
+  // ② 가릴 곳: 눈(눈썹까지)·입, 부끄러움은 볼까지. 노벨AI는 8픽셀 칸으로 봐서 칸에 맞춤
+  //    v = 잘라 낸 네모(원본 픽셀), T = 키운 크기. 돌려주는 그림은 모두 T×T
+  function maskCanvases(fx, m, tags, iw, ih, v, T) {
+    const w = T, h = T, k = T / v.s;
+    const X = (f) => (f * iw - v.x) * k, Y = (f) => (f * ih - v.y) * k;
+    const sh = canvas(w, h), g = sh.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff';
+    const rr = (x, y, ww, hh) => { const r = Math.min(ww, hh) * 0.3; g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + ww, y, x + ww, y + hh, r); g.arcTo(x + ww, y + hh, x, y + hh, r); g.arcTo(x, y + hh, x, y, r); g.arcTo(x, y, x + ww, y, r); g.closePath(); g.fill(); };
+    const B = fx.box, on = fx.on || {};
+    let any = false;
+    const eyes = ['le', 're'].filter((q) => B[q]);
+    eyes.forEach((q) => { if (on[q] === false) return; const b = B[q], bw = X(b[2]) - X(b[0]), bh = Y(b[3]) - Y(b[1]); rr(X(b[0]) - bw * 0.12, Y(b[1]) - bh * 0.15, bw * 1.24, bh * 1.3); any = true; });
+    if (B.mo && on.mo !== false) { const b = B.mo, bw = X(b[2]) - X(b[0]), bh = Y(b[3]) - Y(b[1]); rr(X(b[0]) - bw * 0.18, Y(b[1]) - bh * 0.2, bw * 1.36, bh * 1.6); any = true; }
+    if ((m === 'b' || /blush/.test(tags || '')) && B.mo) {
+      // 볼: 눈 바로 아래 바깥쪽에 타원 (코·주둥이는 안 건드림)
+      eyes.forEach((q) => {
+        const b = B[q], ex = (X(b[0]) + X(b[2])) / 2, ew = X(b[2]) - X(b[0]), y0 = Y(b[3]), gap = Math.max(8, Y(B.mo[1]) - y0);
+        const side = q === 'le' ? -1 : 1;
+        g.beginPath(); g.ellipse(ex + side * ew * 0.18, y0 + gap * 0.5, ew * 0.5, gap * 0.48, 0, 0, Math.PI * 2); g.fill(); any = true;
+      });
+    }
+    // 8픽셀 칸으로 맞추기
+    const d = g.getImageData(0, 0, w, h).data, gw = Math.ceil(w / 8), gh = Math.ceil(h / 8);
+    const small = canvas(gw, gh), sg = small.getContext('2d'), sd = sg.createImageData(gw, gh);
+    let cells = 0;
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      let hit = false;
+      for (let y = gy * 8; y < Math.min(h, gy * 8 + 8) && !hit; y += 2) for (let x = gx * 8; x < Math.min(w, gx * 8 + 8); x += 2) if (d[(y * w + x) * 4 + 3] > 40) { hit = true; break; }
+      const i = (gy * gw + gx) * 4;
+      sd.data[i] = sd.data[i + 1] = sd.data[i + 2] = hit ? 255 : 0; sd.data[i + 3] = hit ? 255 : 0;
+      if (hit) cells++;
+    }
+    sg.putImageData(sd, 0, 0);
+    // 노벨AI에 보낼 가림막: 고칠 곳은 흰색(불투명), 나머지는 검정(투명)
+    const nai = canvas(w, h), ng = nai.getContext('2d');
+    ng.imageSmoothingEnabled = false;
+    ng.drawImage(small, 0, 0, gw, gh, 0, 0, gw * 8, gh * 8);
+    // 붙일 때 쓸 부드러운 가장자리
+    const soft = canvas(w, h), fg = soft.getContext('2d');
+    fg.imageSmoothingEnabled = true; fg.imageSmoothingQuality = 'high';
+    fg.drawImage(small, 0, 0, gw, gh, 0, 0, gw * 8, gh * 8);
+    return { nai, soft, any: any && cells > 0, part: cells / (gw * gh) };
+  }
+  async function anlasLeft() {
+    try { const res = await A().call('/api/nai/account'); if (!res.ok) return null; const d = await res.json(); return d.anlas == null ? null : +d.anlas; } catch (e) { return null; }
+  }
+  // ② 그리기: 얼굴 둘레만 잘라 키워서, 가린 곳(눈·입)만 다시 그리고, 줄여서 원본에 붙임 → { blob(투명 배경), baseCv, fullCv }
+  async function paintEmo(W, c, m, signal, opt) {
+    opt = opt || {};
+    const fx = c.fx, mx = (fx.moods || {})[m] || {}, rk = W.art[c.id + '_raw'];
+    if (!rk) throw new Error(c.n + '의 기본 그림이 먼저 있어야 해.');
+    const raw = await artBlob(W.id, rk), baseCv = await rawCanvas(raw), iw = baseCv.width, ih = baseCv.height;
+    const tags = cleanTags(mx.tags) || PAINT_DEF[m].tags, v = paintView(fx, iw, ih), T = PAINT_SIDE;
+    const mk = maskCanvases(fx, m, tags, iw, ih, v, T);
+    if (!mk.any) throw new Error('고칠 곳이 없어. 얼굴 위치를 먼저 맞춰 줘.');
+    const crop = canvas(T, T), cg = crop.getContext('2d');
+    cg.imageSmoothingEnabled = true; cg.imageSmoothingQuality = 'high';
+    cg.drawImage(baseCv, v.x, v.y, v.s, v.s, 0, 0, T, T);
+    const away = /looking (away|down|aside|to the side|back)|averted|closed eyes/.test(tags);
+    const prompt = join(W.furry ? 'fur dataset' : '', c.gender || '1other', 'solo', c.tags, 'adult', 'portrait', 'close-up', 'front view', away ? '' : 'looking at viewer', fx.keep, tags, opt.extra, 'simple background', 'white background', W.style);
+    const st = Math.max(0.3, Math.min(0.95, +opt.st || +mx.st || PAINT_DEF[m].st));
+    const image = await b64(await toBlob(crop, 'image/png')), mask = await b64(await toBlob(mk.nai, 'image/png'));
+    const out = await naiLock(() => naiGen({ model: W.model, prompt, neg: join(NEG_PERSON, FACE_NEG, fx.avoid), w: T, h: T, infill: { image, mask, st } }, signal));
+    // 가린 곳만 떼어서 원본 위에 (나머지는 원본 픽셀 그대로)
+    const om = await bitmapOf(out), tmp = canvas(T, T), tg = tmp.getContext('2d');
+    tg.drawImage(om, 0, 0, T, T);
+    release(om);
+    tg.globalCompositeOperation = 'destination-in';
+    tg.drawImage(mk.soft, 0, 0);
+    const fullCv = canvas(iw, ih), fg = fullCv.getContext('2d', { willReadFrequently: true });
+    fg.drawImage(baseCv, 0, 0);
+    fg.imageSmoothingEnabled = true; fg.imageSmoothingQuality = 'high';
+    fg.drawImage(tmp, 0, 0, T, T, v.x, v.y, v.s, v.s);
+    const fullBlob = await toBlob(fullCv, 'image/png');
+    // ③ 바탕은 기본 그림과 똑같은 모양으로 지움
+    const cut = await cutout(fullBlob, W.crop[c.id], raw).catch(async () => ({ blob: await shrink(fullBlob, 920, true) }));
+    return { blob: cut.blob, baseCv, fullCv, st, tags };
+  }
+  // 눈 상자 안의 색을 숫자로 비교 (눈 색이 바뀌었는지, 없던 눈동자가 생겼는지)
+  function eyeTone(cv, b) {
+    const x = Math.round(b[0] * cv.width), y = Math.round(b[1] * cv.height), w = Math.max(2, Math.round((b[2] - b[0]) * cv.width)), h = Math.max(2, Math.round((b[3] - b[1]) * cv.height));
+    const d = cv.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h).data;
+    let cx = 0, cy = 0, wt = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i] / 255, g = d[i + 1] / 255, bl = d[i + 2] / 255, mx = Math.max(r, g, bl), mn = Math.min(r, g, bl), df = mx - mn;
+      if (mx < 0.25 || df / (mx || 1) < 0.35) continue;
+      const hue = (mx === r ? ((g - bl) / df) % 6 : mx === g ? (bl - r) / df + 2 : (r - g) / df + 4) * Math.PI / 3, k = df * mx;
+      cx += Math.cos(hue) * k; cy += Math.sin(hue) * k; wt += k;
+    }
+    return { wt: wt / (d.length / 4), ang: Math.atan2(cy, cx) };
+  }
+  // ④ 검수: 숫자 비교 + AI가 원본과 나란히 보고 확인
+  async function inspect(W, c, m, r, signal) {
+    const fx = c.fx, mx = (fx.moods || {})[m] || {}, why = [];
+    let weak = false;
+    ['le', 're'].forEach((k) => {
+      if (!fx.box[k] || fx.on[k] === false) return;
+      const a = eyeTone(r.baseCv, fx.box[k]), b = eyeTone(r.fullCv, fx.box[k]);
+      if (a.wt < 0.004 && b.wt > 0.04) why.push('없던 눈동자 색이 생긴 것 같아');
+      else if (a.wt > 0.02 && b.wt > 0.02) {
+        let df = Math.abs(a.ang - b.ang); if (df > Math.PI) df = Math.PI * 2 - df;
+        if (df > (m === 'b' ? 1.05 : 0.75)) why.push('눈 색이 달라진 것 같아');
+      } else if (a.wt > 0.03 && b.wt < 0.006 && !/closed eyes/.test(mx.tags || '')) why.push('눈동자 색이 사라진 것 같아');
+    });
+    let ai = false;
+    if (fx.seen !== false && hasGrok()) {
+      try {
+        const bs = ['le', 're', 'mo'].map((k) => fx.box[k]).filter(Boolean);
+        const x0 = Math.min(...bs.map((b) => b[0])), y0 = Math.min(...bs.map((b) => b[1])), x1 = Math.max(...bs.map((b) => b[2])), y1 = Math.max(...bs.map((b) => b[3]));
+        const cw = r.baseCv.width, ch = r.baseCv.height, px = (x1 - x0) * cw * 0.45, py = (y1 - y0) * ch * 0.6;
+        const rect = { x: Math.max(0, Math.round(x0 * cw - px)), y: Math.max(0, Math.round(y0 * ch - py)) };
+        rect.w = Math.min(cw - rect.x, Math.round((x1 - x0) * cw + px * 2)); rect.h = Math.min(ch - rect.y, Math.round((y1 - y0) * ch + py * 2));
+        const user = JSON.stringify({ character: c.n, intended_emotion: MOOD_EN[m], how_this_character_shows_it: mx.ko || '', expression_tags: r.tags, fixed_traits: fx.feats.map((f) => join(f.tag, f.ko)), must_keep: fx.keep, must_not_appear: fx.avoid }, null, 1);
+        const j = await pjson(CHK_SYS, user, { tok: 500, temp: 0.1, signal, images: [await jpegB64(r.baseCv, rect, 640), await jpegB64(r.fullCv, rect, 640)] });
+        (Array.isArray(j.problems) ? j.problems : []).slice(0, 3).forEach((p) => { const t = oneLine(p, 60); if (t) why.push(t); });
+        weak = j.weak === true;
+        ai = true;
+      } catch (e) { if (e.name === 'AbortError') throw e; }
+    }
+    if (weak) why.push('표정이 약하거나 감정이 잘 안 읽혀');
+    return { ok: why.length ? false : ai ? true : null, why: dedupe(why), weak: weak && why.length === 1 };
+  }
+  // 그리고 검수하고, 틀리면 세기를 조금 바꿔 한 번만 더
+  async function paintChecked(W, c, m, signal, opt) {
+    opt = opt || {};
+    let st = +opt.st || +((c.fx.moods || {})[m] || {}).st || PAINT_DEF[m].st, last = null;
+    for (let t = 0; t <= PAINT_RETRY; t++) {
+      const before = W.paintCost == null ? await anlasLeft() : null;
+      const r = await paintEmo(W, c, m, signal, Object.assign({}, opt, { st }));
+      if (before != null) { const after = await anlasLeft(); if (after != null && before - after >= 0 && before - after <= 200) W.paintCost = before - after; }
+      const chk = await inspect(W, c, m, r, signal);
+      last = { blob: r.blob, ok: chk.ok, why: chk.why, st: r.st, tries: t + 1 };
+      if (chk.ok !== false) break;
+      st = Math.max(0.35, Math.min(0.92, st + (chk.weak ? 0.13 : -0.1)));
+    }
+    return last;
+  }
+  // 새로 그린 표정은 바로 덮어쓰지 않고 '후보'로 둠 (기존 그림과 비교한 뒤 적용)
+  async function saveCand(W, name, r) {
+    W.cand = W.cand || {};
+    W.n = (W.n || 0) + 1;
+    const k = 'cand_' + name + '.' + W.n, old = W.cand[name];
+    await put(W.id, k, r.blob);
+    W.cand[name] = { k, ok: r.ok, why: r.why || [], st: r.st, tries: r.tries };
+    if (old && old.k !== k) drop(W.id, old.k);
+    A().touch();
+  }
+  function applyCand(W, name) {
+    const cd = W.cand && W.cand[name];
+    if (!cd) return;
+    const old = W.art[name];
+    W.art[name] = cd.k;
+    if (old && old !== cd.k) drop(W.id, old);
+    W.chk = W.chk || {};
+    if (cd.ok === false) W.chk[name] = cd.why; else delete W.chk[name];
+    delete W.cand[name];
+    A().touch();
+  }
+  function dropCand(W, name) {
+    const cd = W.cand && W.cand[name];
+    if (!cd) return;
+    drop(W.id, cd.k);
+    delete W.cand[name];
+    A().touch();
+  }
+  const paintCostOf = (W) => (W.paintCost == null ? PAINT_ANLAS : W.paintCost);
 
   /* ───────── 게임용 데이터로 바꾸기 ───────── */
   function stagesFor(me) {
@@ -1032,12 +1370,12 @@
     if (!el) return;
     const W = { chars: dr.chars, places: dr.places.length ? dr.places : [], styleFrom: dr.styleFrom, me: dr.me };
     const pics = dr.chars.length * (1 + MOODS.length) + dr.places.length + 2;
-    W.emoMode = dr.emoMode === 'aug' ? 'aug' : 'gen';
+    W.emoMode = ['paint', 'gen', 'aug'].includes(dr.emoMode) ? dr.emoMode : 'paint';
     const an = anlasOf(W);
     el.innerHTML = '<h2>💎 예상</h2><p>그림 <b>' + pics + '장</b> (인물마다 기본 1 + 표정 ' + MOODS.length + ', 장소 ' + (dr.places.length + 2) + ') · 약 <b>' + an + ' Anlas</b>' +
       (an ? ' <small class="dim">(참조 그림 한 장당 ' + REF_ANLAS + ')</small>' : '') +
-      '<br><span class="seg" id="bEmo"><button type="button" data-em="gen" class="' + (W.emoMode === 'gen' ? 'on' : '') + '">표정 새로 그리기</button><button type="button" data-em="aug" class="' + (W.emoMode === 'aug' ? 'on' : '') + '">표정 감정 바꾸기 (무료)</button></span>' +
-      '<br><small class="dim">' + (W.emoMode === 'gen' ? '표정은 기본 그림을 참조로 새로 그려 (장당 ' + REF_ANLAS + ' Anlas, 얼굴이 덜 달라져)' : '표정은 감정 바꾸기라 오푸스면 무료 (가끔 과하게 나와)') + ' · 다 그리는 데 약 ' + Math.max(2, Math.round(pics * 12 / 60)) + '분 · 지금 남은 Anlas <span id="bAnlas2">…</span></small></p>' +
+      '<br><span class="seg col" id="bEmo"><button type="button" data-em="paint" class="' + (W.emoMode === 'paint' ? 'on' : '') + '">표정: 얼굴만 고쳐 그리기</button><button type="button" data-em="gen" class="' + (W.emoMode === 'gen' ? 'on' : '') + '">표정: 전체를 새로 그리기</button><button type="button" data-em="aug" class="' + (W.emoMode === 'aug' ? 'on' : '') + '">표정: 감정 바꾸기 (무료)</button></span>' +
+      '<br><small class="dim">' + (W.emoMode === 'paint' ? '기본 그림에서 눈·눈썹·입만 다시 그려서 얼굴·옷이 안 바뀌어 (노벨AI 안내로는 오푸스면 무료). 기본 그림을 다 그리면 인물마다 얼굴 위치를 한 번 확인해 줘' : W.emoMode === 'gen' ? '표정은 기본 그림을 참조로 전체를 새로 그려 (장당 ' + REF_ANLAS + ' Anlas, 얼굴이 조금씩 달라질 수 있어)' : '표정은 감정 바꾸기라 오푸스면 무료 (과하게 나오거나 얼굴이 달라질 수 있어)') + ' · 다 그리는 데 약 ' + Math.max(2, Math.round(pics * 12 / 60)) + '분 · 지금 남은 Anlas <span id="bAnlas2">…</span></small></p>' +
       (hasGrok() ? '<p class="dim small">✍️ 그림 프롬프트는 그록이 써.</p>' : '<p class="warn small">그록 키(XAI_KEY)가 아직 없어서, 그림 프롬프트는 노벨AI 글 AI가 대신 써.</p>');
     anlas('#bAnlas2');
     el.querySelectorAll('#bEmo [data-em]').forEach((b) => (b.onclick = () => { dr.emoMode = b.dataset.em; saveDraft(); cost(); }));
@@ -1106,7 +1444,7 @@
       styleFrom: sf,
       places: places.map((p, i) => ({ id: 'p' + (i + 1), e: (p.e || '📍').slice(0, 4), n: p.n.trim(), d: (p.d || '').trim() })),
       events,
-      emoMode: dr.emoMode === 'aug' ? 'aug' : 'gen',
+      emoMode: ['paint', 'gen', 'aug'].includes(dr.emoMode) ? dr.emoMode : 'paint',
       fest: lastEv ? { e: lastEv.e, n: lastEv.n, d: lastEv.d } : { e: '🎆', n: '특별한 밤', d: '' }, // 행사 배경 그림 하나 (마지막 행사로)
       art: {}, crop: {}, n: 0, plan: {}, pro: ['', '', ''], ready: false, made: Date.now(),
     };
@@ -1142,7 +1480,7 @@
     const st = k ? 'ok' : run ? 'run' : fail ? 'fail' : 'wait';
     const sel = gen.selecting && gen.sel && gen.sel.has(j.name);
     return '<button type="button" class="th ' + st + (j.kind === 'bg' ? ' wide' : '') + (gen.selecting ? ' pick' : '') + (sel ? ' sel' : '') + '" data-j="' + j.name + '" title="' + esc(j.label) + (fail ? ' — ' + esc(fail) : '') + '">' +
-      (u ? '<img src="' + u + '" alt="">' : '<span class="ph">' + (run ? '<i class="spin"></i>' : fail ? '⚠️' : '·') + '</span>') + '<small>' + esc(j.kind === 'emo' ? j.mood.n : j.kind === 'base' ? '기본' : j.label) + '</small></button>';
+      (u ? '<img src="' + u + '" alt="">' : '<span class="ph">' + (run ? '<i class="spin"></i>' : fail ? '⚠️' : '·') + '</span>') + (k && W.chk && W.chk[j.name] ? '<em class="chkb" title="' + esc(W.chk[j.name].join(' · ')) + '">⚠️</em>' : '') + (W.cand && W.cand[j.name] ? '<em class="candb">새</em>' : '') + '<small>' + esc(j.kind === 'emo' ? j.mood.n : j.kind === 'base' ? '기본' : j.label) + '</small></button>';
   }
   function drawGen() {
     if (!gen || $('#gen').hidden) return;
@@ -1150,17 +1488,26 @@
     const planning = !(W.plan.glm && W.plan.tags);
     $('#gTitle').textContent = gen.manage ? '🎨 ' + W.title + ' · 그림 관리' : (c.done >= c.total ? '🎨 그림 다 그렸어!' : '🎨 그림 만드는 중 · ' + c.done + '/' + c.total);
     $('#gBar').style.width = Math.round((c.done / Math.max(1, c.total)) * 100) + '%';
-    const lab = gen.running ? (c.jobs.find((j) => j.name === gen.running) || {}).label : '';
+    const lab = gen.running ? (gen.running.indexOf('fx_') === 0 ? ((charOf(W, gen.running.slice(3)) || {}).n || '') + ' 얼굴 살펴보는 중' : (c.jobs.find((j) => j.name === gen.running) || {}).label) : '';
+    const face = !planning && !gen.running && needFace(W);
     $('#gNow').innerHTML = gen.planErr ? '<span class="warn">⚠️ ' + esc(gen.planErr) + '</span> <button type="button" class="mini" id="gPlanRetry">다시</button>' +
       (hasGrok() ? ' <button type="button" class="mini" id="gPlanGlm">노벨AI 글 AI로 대신 쓰기</button>' : '')
       : planning ? (gen.pumping ? '📝 세계 정리하고 ✍️ 그림 프롬프트 쓰는 중… ' + (hasGrok() ? '(그록)' : '(노벨AI 글 AI)') : '세계 정리를 기다리는 중')
-        : gen.running ? '🖌️ ' + esc(lab) + ' 그리는 중…' : gen.stop && c.done < c.total ? '⏸ 멈춤' : c.done >= c.total ? '✨ 다 됐어. 그림을 눌러서 크게 보거나 다시 만들 수 있어.' : Object.keys(gen.failed).length ? '⚠️ 못 그린 그림이 있어. 눌러서 다시 해 줘.' : '';
+        : gen.running ? (gen.running.indexOf('fx_') === 0 ? '🔍 ' + esc(lab) + '…' : '🖌️ ' + esc(lab) + ' 그리는 중…') : face && !gen.pumping ? '📍 표정을 그리기 전에 인물마다 얼굴 위치를 한 번 확인해 줘. <button type="button" class="mini" id="gFace">🧪 표정 준비하기</button>' : gen.stop && c.done < c.total ? '⏸ 멈춤' : c.done >= c.total ? '✨ 다 됐어. 그림을 눌러서 크게 보거나 다시 만들 수 있어.' : Object.keys(gen.failed).length ? '⚠️ 못 그린 그림이 있어. 눌러서 다시 해 줘.' : '';
     const rows = [];
-    if (gen.manage || c.done >= c.total) {
+    $('#gen').classList.toggle('labon', !!gen.lab);
+    if (gen.lab) {
+      // 글 칸에 쓰는 중이면 다시 그리지 않음 (쓰던 글이 날아가지 않게)
+      const ae = document.activeElement;
+      if (!(ae && ae.closest && ae.closest('#gList') && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))) { $('#gList').innerHTML = labHtml(); layoutStages($('#gList')); }
+      const gf0 = $('#gFace'); if (gf0) gf0.onclick = () => openLab();
+      return;
+    }
+    if (gen.manage || c.coreDone) {
       const n = gen.sel ? gen.sel.size : 0;
       rows.push('<div class="gsel">' + (gen.selecting
         ? '<b>' + n + '장 골랐어</b> <small class="dim">그림이나 이름을 눌러서 골라</small><span class="gselb"><button type="button" class="mini" data-sel="all">전체</button><button type="button" class="mini" data-sel="none">해제</button><button type="button" class="mini" data-sel="cancel">그만</button><button type="button" class="btn main small" data-sel="go"' + (n ? '' : ' disabled') + '>🔄 다시 그리기</button></span>'
-        : '<button type="button" class="btn ghost small" data-sel="start">☑️ 여러 장 골라서 다시 그리기</button>') + '</div>');
+        : '<button type="button" class="btn ghost small" data-sel="lab">🧪 표정 고쳐 그리기</button><button type="button" class="btn ghost small" data-sel="start">☑️ 여러 장 골라서 다시 그리기</button>') + '</div>');
     }
     const tagB = (id) => '<button type="button" class="mini tagb" data-tags="' + id + '">🏷️ 태그</button>';
     rows.push('<div class="grow"><div class="gname"><b>' + esc(W.me.n || '나') + '</b><small>주인공</small>' + tagB('me') + '</div><div class="gthumbs"><span class="dim gnote">특별 장면에 같이 나올 때 이 태그로 그려</span></div></div>');
@@ -1178,6 +1525,8 @@
       goB.disabled = planning || !c.coreDone;
       goB.textContent = c.done >= c.total ? '▶ 게임 시작' : c.coreDone ? '▶ 먼저 시작하기 (표정은 계속 그려)' : '▶ 게임 시작';
     }
+    const gf = $('#gFace');
+    if (gf) gf.onclick = () => openLab((W.chars.find((x) => W.art[x.id + '_raw'] && !fxReady(x)) || {}).id);
     const pr = $('#gPlanRetry');
     if (pr) pr.onclick = () => { gen.planErr = ''; gen.stop = false; pump(); };
     const pg = $('#gPlanGlm');
@@ -1202,13 +1551,26 @@
       }
       // 2) 그림
       while (!g.stop && gen === g) {
-        const job = jobsOf(W).find((j) => !W.art[j.name] && !g.failed[j.name] && (j.kind !== 'emo' || W.art[j.cid + '_raw']));
-        if (!job) break;
+        const modeFor = (j) => ((g.aug || {})[j.name] === true ? 'aug' : (g.aug || {})[j.name] === false ? 'gen' : (g.aug || {})[j.name] || emoModeOf(W));
+        const job = jobsOf(W).find((j) => !W.art[j.name] && !g.failed[j.name] && (j.kind !== 'emo' || (W.art[j.cid + '_raw'] && (modeFor(j) !== 'paint' || fxReady(charOf(W, j.cid))))));
+        if (!job) {
+          // 얼굴만 고쳐 그리기: 아직 안 살펴본 인물을 살펴봄 (그리기 전에 위치 확인을 받으려고 여기서 멈춤)
+          const todo = emoModeOf(W) === 'paint' && W.chars.find((c) => !c.fx && W.art[c.id + '_raw'] && !g.failed['fx_' + c.id] && MOODS.some((m) => !W.art[c.id + '_' + m.m]));
+          if (!todo) break;
+          g.running = 'fx_' + todo.id;
+          drawGen();
+          g.ctrl = new AbortController();
+          try { await analyze(W, todo, g.ctrl.signal); }
+          catch (e) { if (e.name === 'AbortError') break; g.failed['fx_' + todo.id] = errMsg(e); }
+          finally { g.running = ''; g.ctrl = null; }
+          drawGen();
+          continue;
+        }
         g.running = job.name;
         drawGen();
         g.ctrl = new AbortController();
         try {
-          await doJob(W, job, g.ctrl.signal, { extra: (g.extra || {})[job.name] || '', aug: (g.aug || {})[job.name] });
+          await doJob(W, job, g.ctrl.signal, { extra: (g.extra || {})[job.name] || '', mode: job.kind === 'emo' ? modeFor(job) : '' });
           delete g.failed[job.name];
           if (g.extra) delete g.extra[job.name];
           if (g.aug) delete g.aug[job.name];
@@ -1230,9 +1592,293 @@
       if (!g.manage && c.done >= c.total && W.ready) K.toast('🎨 ' + W.title + ' 그림을 다 그렸어', 'good', 2500);
     }
   }
+  /* ───────── 🧪 표정 고쳐 그리기 화면 ─────────
+     한 명부터 시험: 살펴보기 → 얼굴 위치 확인 → 6장 그리기 → 기존 그림과 나란히 비교 → 고른 것만 적용 */
+  const ST_STEPS = [['약하게', 0.5], ['보통', 0.65], ['세게', 0.8]];
+  const stStep = (st) => { let k = 0; ST_STEPS.forEach((s, i) => { if (Math.abs(s[1] - st) < Math.abs(ST_STEPS[k][1] - st)) k = i; }); return k; };
+  const needFace = (W) => emoModeOf(W) === 'paint' && W.chars.some((c) => W.art[c.id + '_raw'] && !fxReady(c) && MOODS.some((m) => !W.art[c.id + '_' + m.m]));
+  function openLab(cid) {
+    if (!gen) return;
+    const W = gen.W, first = W.chars.find((c) => W.art[c.id + '_raw']);
+    gen.lab = gen.lab || { cid: '', busy: '', msg: '', ctrl: null, zoom: true };
+    gen.lab.cid = cid || gen.lab.cid || (first ? first.id : '');
+    gen.selecting = false; gen.sel = null;
+    drawGen();
+  }
+  function closeLab() { if (gen) { gen.lab = null; drawGen(); } }
+  // 얼굴 둘레만 크게 보여 줄 네모 (비율 0~1)
+  function faceView(fx, zoom) {
+    const bs = ['le', 're', 'mo'].map((k) => fx.box[k]).filter(Boolean);
+    if (!zoom || !bs.length) return { x: 0, y: 0, w: 1, h: 1 };
+    const x0 = Math.min(...bs.map((b) => b[0])), y0 = Math.min(...bs.map((b) => b[1])), x1 = Math.max(...bs.map((b) => b[2])), y1 = Math.max(...bs.map((b) => b[3]));
+    const w = Math.min(1, Math.max(0.3, (x1 - x0) * 2.2)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const h = Math.min(1, w * 0.72); // 비율 값이라 세로는 그림 비율(832:1216)만큼 덜 잡아야 네모에 가까워
+    return { x: Math.max(0, Math.min(1 - w, cx - w / 2)), y: Math.max(0, Math.min(1 - h, cy - h / 2)), w, h };
+  }
+  const BOXN = { le: '왼눈', re: '오른눈', mo: '입' };
+  function stageHtml(W, c, cls, zoom) {
+    const rk = W.art[c.id + '_raw'], u = rk ? urlOf(W.id, rk) : '';
+    if (rk && !u) ensure(W.id, rk).then(() => drawGen()).catch(() => { });
+    const fx = c.fx, v = faceView(fx, zoom);
+    return '<div class="bxstage ' + (cls || '') + '" data-view="' + [v.x, v.y, v.w, v.h].join(',') + '"><div class="bxin"><img src="' + (u || BLANK) + '" alt="">' +
+      ['le', 're', 'mo'].filter((k) => fx.box[k]).map((k) => { const b = fx.box[k]; return '<div class="bxb' + (fx.on[k] === false ? ' off' : '') + '" data-k="' + k + '" style="left:' + b[0] * 100 + '%;top:' + b[1] * 100 + '%;width:' + (b[2] - b[0]) * 100 + '%;height:' + (b[3] - b[1]) * 100 + '%"><span>' + BOXN[k] + '</span><i></i></div>'; }).join('') + '</div></div>';
+  }
+  // 무대 크기에 맞춰 그림을 옮기고 키움 (얼굴 둘레만 보이게)
+  function layoutStages(root) {
+    (root || document).querySelectorAll('.bxstage').forEach((st) => {
+      const im = st.querySelector('img'), inn = st.querySelector('.bxin');
+      const fit = () => {
+        const [x, y, w, h] = st.dataset.view.split(',').map(Number), iw = im.naturalWidth || PORTRAIT[0], ih = im.naturalHeight || PORTRAIT[1];
+        const sw = st.clientWidth || 300, k = sw / (w * iw);
+        inn.style.width = iw * k + 'px'; inn.style.height = ih * k + 'px';
+        inn.style.left = -x * iw * k + 'px'; inn.style.top = -y * ih * k + 'px';
+        st.style.height = h * ih * k + 'px';
+        st._k = iw * k; st._kh = ih * k;
+      };
+      if (im.complete && im.naturalWidth) fit(); else { im.onload = fit; fit(); }
+    });
+  }
+  function labHtml() {
+    const W = gen.W, L = gen.lab, c = charOf(W, L.cid), per = paintCostOf(W);
+    const cand = W.cand || {};
+    const out = ['<div class="lab">'];
+    out.push('<div class="labtop"><button type="button" class="mini" data-lab="back">◀ 그림 목록</button><b>🧪 표정 고쳐 그리기</b></div>');
+    out.push('<p class="hint">기본 그림에서 눈·눈썹·입만 다시 그려. 나머지는 원본 그대로라 얼굴·옷·위치가 안 바뀌어. 새 그림은 바로 덮어쓰지 않고, 기존 그림이랑 나란히 보여 준 뒤 네가 고른 것만 적용해.</p>');
+    out.push('<div class="labchips">' + W.chars.map((x) => {
+      const has = !!W.art[x.id + '_raw'], n = MOODS.filter((m) => cand[x.id + '_' + m.m]).length;
+      return '<button type="button" class="chip' + (x.id === L.cid ? ' on' : '') + '" data-lab="pick" data-id="' + x.id + '"' + (has ? '' : ' disabled') + '>' + esc(x.n) + ' <small>' + (!has ? '기본 그림 없음' : n ? '새 그림 ' + n : fxReady(x) ? '✓ 준비됨' : x.fx ? '📍 위치 확인' : '') + '</small></button>';
+    }).join('') + '</div>');
+    if (!c || !W.art[c.id + '_raw']) { out.push('<p class="dim">기본 그림이 있는 인물을 골라 줘.</p></div>'); return out.join(''); }
+    const busyMe = L.busy && L.busy.split(':')[1] === c.id;
+    if (!c.fx) {
+      out.push('<div class="labcard"><p>먼저 AI가 <b>' + esc(c.n) + '</b>의 기본 그림을 보고 특징, 감정 표현, 눈·입 위치를 찾아. Anlas는 안 들어.</p>' +
+        (L.busy === 'fx:' + c.id ? '<p class="gnow"><i class="spin"></i> 살펴보는 중…</p>' : '<div class="mbtns left"><button type="button" class="btn main" data-lab="analyze"' + (L.busy ? ' disabled' : '') + '>🔍 ' + esc(c.n) + ' 살펴보기</button></div>') +
+        (L.err ? '<p class="warn">⚠️ ' + esc(L.err) + '</p>' : '') + '</div></div>');
+      return out.join('');
+    }
+    const fx = c.fx;
+    out.push('<div class="labcard"><div class="labface">' + stageHtml(W, c, 'small', true) +
+      '<div class="labinfo"><b>지킬 특징</b>' + (fx.feats.length ? '<ul>' + fx.feats.map((f) => '<li>' + esc(f.ko || f.tag) + (f.ko && f.tag ? ' <small class="dim">' + esc(f.tag) + '</small>' : '') + '</li>').join('') + '</ul>' : '<p class="dim">찾은 특징이 없어.</p>') +
+      (fx.seen === false ? '<p class="warn small">⚠️ 지금 AI가 그림을 못 봐서 글만 보고 썼어. 위치는 어림값이야.</p>' : fx.guess ? '<p class="warn small">⚠️ AI가 위치를 못 찾아서 어림값이야. 꼭 맞춰 줘.</p>' : '') +
+      '</div></div>' +
+      '<div class="mbtns left"><button type="button" class="btn ' + (fx.ok ? 'ghost' : 'main') + ' small" data-lab="boxes"' + (L.busy ? ' disabled' : '') + '>📍 얼굴 위치 ' + (fx.ok ? '고치기 ✓' : '확인하기') + '</button><button type="button" class="btn ghost small" data-lab="analyze"' + (L.busy ? ' disabled' : '') + '>🔍 다시 살펴보기</button></div>' +
+      (L.busy === 'fx:' + c.id ? '<p class="gnow"><i class="spin"></i> 살펴보는 중…</p>' : '') + (L.err ? '<p class="warn">⚠️ ' + esc(L.err) + '</p>' : '') +
+      '<label class="fl">꼭 지킬 태그 <small>모든 표정에 들어가</small><input data-fx="keep" value="' + esc(fx.keep) + '" autocapitalize="off" autocorrect="off" spellcheck="false"></label>' +
+      '<label class="fl">나오면 안 되는 태그<input data-fx="avoid" value="' + esc(fx.avoid) + '" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>');
+    out.push('<div class="labcard"><b>' + esc(c.n) + '의 감정 표현</b><p class="hint small">성격을 보고 AI가 쓴 거야. 영어 태그를 고치면 그대로 들어가. 표정이 너무 약하면 세게, 얼굴이 달라지면 약하게.</p>' + MOODS.map((m) => {
+      const x = fx.moods[m.m] || {};
+      return '<div class="lm"><div class="lmh"><b>' + m.n + '</b><small>' + esc(x.ko || '') + '</small></div><div class="lmr"><input data-fxm="' + m.m + '" value="' + esc(x.tags || '') + '" autocapitalize="off" autocorrect="off" spellcheck="false"><select data-fxs="' + m.m + '">' + ST_STEPS.map((s, i) => '<option value="' + s[1] + '"' + (stStep(+x.st || 0.65) === i ? ' selected' : '') + '>' + s[0] + '</option>').join('') + '</select></div></div>';
+    }).join('') + '</div>');
+    // 그리기
+    const run = L.busy && L.busy.indexOf('paint:') === 0;
+    const pumping = gen.pumping && !!gen.running && gen.running.indexOf('fx_') !== 0; // 뒤에서 그림을 그리는 중이면 겹치지 않게 기다림
+    out.push('<div class="labrun">' + (run
+      ? '<p class="gnow"><i class="spin"></i> ' + esc(L.msg || '그리는 중…') + '</p><div class="mbtns left"><button type="button" class="btn ghost small" data-lab="stop">⏸ 멈추기</button></div>'
+      : '<div class="mbtns left"><button type="button" class="btn main" data-lab="run"' + (fx.ok && !L.busy && !pumping ? '' : ' disabled') + '>🧪 표정 6장 시험 그리기</button></div>' +
+      '<p class="hint small">' + (pumping ? '지금 다른 그림을 그리는 중이야. 끝나면 누를 수 있어. ' : '') + (fx.ok ? '' : '먼저 📍 얼굴 위치를 확인해 줘. ') + (W.paintCost == null ? '노벨AI 안내로는 오푸스면 Anlas가 안 들어. 혹시 들면 장당 20 안팎이고, 첫 장을 그리면서 실제 값을 재서 보여 줄게.' : W.paintCost === 0 ? '실제로 재 보니 Anlas가 안 들어 (0).' : '실제로 재 보니 장당 ' + per + ' Anlas야. 6장이면 약 ' + per * MOODS.length + '.') + ' 검수에서 틀린 장은 한 번만 더 그려.</p>') +
+      (L.runErr ? '<p class="warn">⚠️ ' + esc(L.runErr) + '</p>' : '') + '</div>');
+    // 비교
+    const rows = MOODS.filter((m) => cand[c.id + '_' + m.m] || (run && L.msg));
+    const have = MOODS.filter((m) => cand[c.id + '_' + m.m]);
+    if (have.length) {
+      out.push('<div class="labcard"><b>기존 그림이랑 비교</b><p class="hint small">그림을 누르면 크게 번갈아 볼 수 있어.</p>' + have.map((m) => {
+        const nm = c.id + '_' + m.m, cd = cand[nm], ok = W.art[nm], uo = ok ? urlOf(W.id, ok) : '', un = urlOf(W.id, cd.k);
+        if (ok && !uo) ensure(W.id, ok).then(() => drawGen()).catch(() => { });
+        if (!un) ensure(W.id, cd.k).then(() => drawGen()).catch(() => { });
+        const badge = cd.ok === true ? '<span class="okb">✅ 검수 통과</span>' : cd.ok === false ? '<span class="warn">⚠️ 확인 필요</span>' : '<span class="dim">검수 안 함</span>';
+        return '<div class="cmp" data-m="' + m.m + '"><div class="cmph"><b>' + m.n + '</b> ' + badge + (cd.tries > 1 ? ' <small class="dim">' + cd.tries + '번 그림</small>' : '') + '</div>' +
+          '<div class="cmpimgs" data-lab="zoom" data-m="' + m.m + '"><figure>' + (uo ? '<img src="' + uo + '" alt="">' : '<span class="ph">없음</span>') + '<figcaption>기존</figcaption></figure><figure class="new">' + (un ? '<img src="' + un + '" alt="">' : '<span class="ph"><i class="spin"></i></span>') + '<figcaption>새 그림</figcaption></figure></div>' +
+          (cd.why && cd.why.length ? '<p class="cmpwhy warn small">' + cd.why.map(esc).join(' · ') + '</p>' : '') +
+          '<div class="cmpbtns"><button type="button" class="mini" data-lab="apply" data-m="' + m.m + '">✔ 이걸로</button><button type="button" class="mini" data-lab="again" data-m="' + m.m + '"' + (L.busy ? ' disabled' : '') + '>🔄 다시</button><button type="button" class="mini" data-lab="drop" data-m="' + m.m + '">✖ 버리기</button></div></div>';
+      }).join('') +
+        '<div class="mbtns left"><button type="button" class="btn main small" data-lab="applyall">✔ 새 그림 ' + have.length + '장 전부 적용</button>' +
+        (have.some((m) => cand[c.id + '_' + m.m].ok === false) ? '<button type="button" class="btn ghost small" data-lab="againbad"' + (L.busy ? ' disabled' : '') + '>⚠️만 다시 그리기</button>' : '') +
+        '<button type="button" class="btn ghost small" data-lab="dropall">전부 버리기</button></div></div>');
+    }
+    void rows;
+    // 나머지 인물 · 앞으로의 방식
+    const others = W.chars.filter((x) => x.id !== c.id && W.art[x.id + '_raw']);
+    const noFx = others.filter((x) => !x.fx), ready = W.chars.filter((x) => fxReady(x) && W.art[x.id + '_raw']);
+    out.push('<div class="labcard"><b>다른 인물</b><p class="hint small">한 명으로 결과를 확인한 다음에 써. 살펴보기는 Anlas가 안 들고, 그리기 전에 인물마다 📍 얼굴 위치를 한 번씩 확인해야 해.</p><div class="mbtns left">' +
+      '<button type="button" class="btn ghost small" data-lab="fxall"' + (noFx.length && !L.busy ? '' : ' disabled') + '>🔍 나머지 ' + noFx.length + '명 살펴보기</button>' +
+      '<button type="button" class="btn ghost small" data-lab="runall"' + (ready.length > 0 && !L.busy ? '' : ' disabled') + '>🧪 준비된 ' + ready.length + '명 전부 그리기</button></div>' +
+      '<label class="chk"><input type="checkbox" data-lab="mode"' + (emoModeOf(W) === 'paint' ? ' checked' : '') + '> 앞으로 이 세계의 표정은 이 방식으로 그리기</label></div>');
+    out.push('</div>');
+    return out.join('');
+  }
+  // 📍 얼굴 위치 맞추기 (상자를 끌어서 옮기고, 오른쪽 아래 점으로 크기 조절)
+  function editBoxes(W, c) {
+    const fx = c.fx, work = { box: JSON.parse(JSON.stringify(fx.box)), on: Object.assign({}, fx.on) };
+    ['le', 're', 'mo'].forEach((k) => { if (!work.box[k]) { work.box[k] = k === 'mo' ? [0.42, 0.42, 0.58, 0.47] : k === 'le' ? [0.33, 0.33, 0.45, 0.39] : [0.55, 0.33, 0.67, 0.39]; work.on[k] = false; } });
+    let zoom = true;
+    const tmp = { fx: { box: work.box, on: work.on } };
+    const render = () => stageHtml(W, { id: c.id, fx: tmp.fx }, 'edit', zoom);
+    const box = K.modal('<h2>📍 ' + esc(c.n) + ' 얼굴 위치</h2>' +
+      '<p class="hint small">상자 안만 다시 그려. 눈 상자는 눈썹까지, 입 상자는 입만 덮게 맞춰 줘. 흉터나 장신구는 되도록 상자 밖에 둬. 상자를 끌면 움직이고, 오른쪽 아래 점을 끌면 크기가 바뀌어.</p>' +
+      '<div id="bxWrap">' + render() + '</div>' +
+      '<div class="bxt">' + ['le', 're', 'mo'].map((k) => '<button type="button" class="chip' + (work.on[k] === false ? '' : ' on') + '" data-t="' + k + '">' + BOXN[k] + ' 고치기</button>').join('') + '<button type="button" class="chip" data-t="zoom">🔍 전체 보기</button></div>' +
+      '<p class="hint small">꺼 둔 곳은 원본 그대로 남아. 하얀 눈처럼 다시 그리면 망가지는 곳은 꺼 둬.</p>' +
+      '<div class="mbtns"><button type="button" class="btn ghost" data-a="x">취소</button><button type="button" class="btn main" data-a="save">저장</button></div>', { box: 'wide' });
+    const wrap = box.querySelector('#bxWrap');
+    const fit = () => layoutStages(wrap);
+    fit(); setTimeout(fit, 60);
+    let drag = null;
+    wrap.addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('.bxb');
+      if (!b) return;
+      const st = wrap.querySelector('.bxstage');
+      drag = { k: b.dataset.k, el: b, x: e.clientX, y: e.clientY, start: work.box[b.dataset.k].slice(), size: e.target.tagName === 'I', kw: st._k || 300, kh: st._kh || 440 };
+      try { wrap.setPointerCapture(e.pointerId); } catch (x) { }
+      e.preventDefault();
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = (e.clientX - drag.x) / drag.kw, dy = (e.clientY - drag.y) / drag.kh, s = drag.start;
+      let b;
+      if (drag.size) b = [s[0], s[1], Math.min(1, Math.max(s[0] + 0.02, s[2] + dx)), Math.min(1, Math.max(s[1] + 0.012, s[3] + dy))];
+      else { const w = s[2] - s[0], h = s[3] - s[1], x = Math.max(0, Math.min(1 - w, s[0] + dx)), y = Math.max(0, Math.min(1 - h, s[1] + dy)); b = [x, y, x + w, y + h]; }
+      work.box[drag.k] = b.map((v) => Math.round(v * 10000) / 10000);
+      drag.el.style.left = b[0] * 100 + '%'; drag.el.style.top = b[1] * 100 + '%'; drag.el.style.width = (b[2] - b[0]) * 100 + '%'; drag.el.style.height = (b[3] - b[1]) * 100 + '%';
+    });
+    const end = () => { drag = null; };
+    wrap.addEventListener('pointerup', end);
+    wrap.addEventListener('pointercancel', end);
+    box.addEventListener('click', (e) => {
+      const t = e.target.closest('[data-t]');
+      if (t) {
+        if (t.dataset.t === 'zoom') { zoom = !zoom; t.textContent = zoom ? '🔍 전체 보기' : '🔍 얼굴만 크게'; }
+        else { const k = t.dataset.t; work.on[k] = work.on[k] === false; t.classList.toggle('on', work.on[k] !== false); }
+        wrap.innerHTML = render(); fit();
+        return;
+      }
+      const a = e.target.closest('[data-a]');
+      if (!a) return;
+      if (a.dataset.a === 'save') {
+        if (['le', 're', 'mo'].every((k) => work.on[k] === false)) { K.toast('고칠 곳을 하나는 켜 줘', 'bad', 2500); return; }
+        fx.box = work.box; fx.on = work.on; fx.ok = true; fx.guess = false;
+        A().touch();
+        K.closeModal();
+        drawGen();
+        if (gen && !gen.pumping && emoModeOf(gen.W) === 'paint') { gen.stop = false; pump(); } // 못 그리고 기다리던 표정이 있으면 이어서
+        return;
+      }
+      K.closeModal();
+    });
+  }
+  // 그리기 줄 세우기: [{cid, m}] 차례로 그려서 후보로 저장 (기존 그림이 없으면 바로 적용)
+  async function labPaint(list) {
+    const g = gen, W = g.W, L = g.lab;
+    if (!L || L.busy || !list.length) return;
+    L.busy = 'paint:' + list[0].cid; L.runErr = ''; L.ctrl = new AbortController();
+    try {
+      for (let i = 0; i < list.length; i++) {
+        if (gen !== g || !g.lab || L.ctrl.signal.aborted) break;
+        const it = list[i], c = charOf(W, it.cid), mood = MOODS.find((x) => x.m === it.m), nm = it.cid + '_' + it.m;
+        L.busy = 'paint:' + it.cid;
+        L.msg = c.n + ' ' + mood.n + ' 그리는 중… (' + (i + 1) + '/' + list.length + ')';
+        drawGen();
+        try {
+          const r = await paintChecked(W, c, it.m, L.ctrl.signal, {});
+          await saveCand(W, nm, r);
+          if (!W.art[nm]) applyCand(W, nm); // 비교할 기존 그림이 없으면 바로 씀
+        } catch (e) {
+          if (e.name === 'AbortError') break;
+          L.runErr = c.n + ' ' + mood.n + ': ' + errMsg(e);
+          if (e.fatal || e.status === 400) break;
+        }
+        drawGen();
+      }
+    } finally {
+      L.busy = ''; L.msg = ''; L.ctrl = null;
+      anlas('#gAnlas');
+      A().artReady && A().artReady();
+      drawGen();
+    }
+  }
+  async function labAnalyze(ids) {
+    const g = gen, W = g.W, L = g.lab;
+    if (!L || L.busy) return;
+    L.err = ''; L.ctrl = new AbortController();
+    try {
+      for (const id of ids) {
+        if (gen !== g || !g.lab || L.ctrl.signal.aborted) break;
+        const c = charOf(W, id);
+        L.busy = 'fx:' + id;
+        if (ids.length > 1) L.cid = id;
+        drawGen();
+        try { await analyze(W, c, L.ctrl.signal); }
+        catch (e) { if (e.name === 'AbortError') break; L.err = c.n + ': ' + errMsg(e); break; }
+      }
+    } finally { L.busy = ''; L.ctrl = null; drawGen(); }
+  }
+  function labZoom(W, c, m) {
+    const nm = c.id + '_' + m, cd = (W.cand || {})[nm], mood = MOODS.find((x) => x.m === m);
+    if (!cd) return;
+    const uo = W.art[nm] ? urlOf(W.id, W.art[nm]) : '', un = urlOf(W.id, cd.k) || BLANK;
+    const box = K.modal('<h2>' + esc(c.n) + ' ' + mood.n + '</h2><div class="gbig"><img id="zImg" src="' + un + '" alt=""></div>' +
+      '<div class="seg zseg">' + (uo ? '<button type="button" data-z="old">기존</button>' : '') + '<button type="button" data-z="new" class="on">새 그림</button></div>' +
+      '<p class="hint small">번갈아 눌러 봐. 눈·눈썹·입 말고는 그대로여야 해.</p>' +
+      '<div class="mbtns"><button type="button" class="btn main" data-a="x">닫기</button></div>', { box: 'wide', closeOnBg: true });
+    box.querySelectorAll('[data-z]').forEach((b) => (b.onclick = () => {
+      box.querySelector('#zImg').src = b.dataset.z === 'old' ? uo : un;
+      box.querySelectorAll('[data-z]').forEach((x) => x.classList.toggle('on', x === b));
+    }));
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+  }
+  function labClick(e) {
+    const t = e.target.closest('[data-lab]');
+    if (!t || !gen || !gen.lab) return false;
+    const W = gen.W, L = gen.lab, c = charOf(W, L.cid), a = t.dataset.lab, m = t.dataset.m;
+    if (a === 'mode') return true; // 체크 상자는 change에서
+    if (a === 'back') { if (L.busy && L.ctrl) L.ctrl.abort(); closeLab(); return true; }
+    if (a === 'pick') { if (!L.busy) { L.cid = t.dataset.id; L.err = ''; L.runErr = ''; drawGen(); } return true; }
+    if (!c) return true;
+    if (a === 'stop') { if (L.ctrl) L.ctrl.abort(); L.msg = '지금 그리는 것까지만 하고 멈출게'; drawGen(); return true; }
+    if (a === 'analyze') { labAnalyze([c.id]); return true; }
+    if (a === 'fxall') { labAnalyze(W.chars.filter((x) => x.id !== c.id && W.art[x.id + '_raw'] && !x.fx).map((x) => x.id)); return true; }
+    if (a === 'boxes') { if (c.fx) editBoxes(W, c); return true; }
+    if (a === 'run') { labPaint(MOODS.map((x) => ({ cid: c.id, m: x.m }))); return true; }
+    if (a === 'runall') {
+      const list = [];
+      W.chars.filter((x) => fxReady(x) && W.art[x.id + '_raw']).forEach((x) => MOODS.forEach((mm) => { if (!(W.cand || {})[x.id + '_' + mm.m]) list.push({ cid: x.id, m: mm.m }); }));
+      if (!list.length) { K.toast('준비된 인물은 이미 새 그림이 다 있어', '', 2500); return true; }
+      K.confirm('준비된 인물의 표정 <b>' + list.length + '장</b>을 그릴까?<br><small class="dim">' + (W.paintCost == null ? '오푸스면 Anlas가 안 들 거야 (들면 장당 20 안팎).' : '예상 약 ' + list.length * W.paintCost + ' Anlas.') + ' 기존 그림은 그대로 두고 새 그림을 따로 보여 줘.</small>', '그리기', '취소').then((y) => { if (y) labPaint(list); });
+      return true;
+    }
+    if (a === 'again') { labPaint([{ cid: c.id, m }]); return true; }
+    if (a === 'againbad') { labPaint(MOODS.filter((x) => { const cd = (W.cand || {})[c.id + '_' + x.m]; return cd && cd.ok === false; }).map((x) => ({ cid: c.id, m: x.m }))); return true; }
+    if (a === 'zoom') { labZoom(W, c, m); return true; }
+    const used = () => { if (emoModeOf(W) !== 'paint') { W.emoPrev = emoModeOf(W); W.emoMode = 'paint'; K.toast('앞으로 이 세계의 표정은 이 방식으로 그려 (아래에서 끌 수 있어)', 'good', 3500); } A().touch(); A().artReady && A().artReady(); drawGen(); };
+    if (a === 'apply') { applyCand(W, c.id + '_' + m); used(); return true; }
+    if (a === 'drop') { dropCand(W, c.id + '_' + m); drawGen(); return true; }
+    if (a === 'applyall') { MOODS.forEach((x) => applyCand(W, c.id + '_' + x.m)); used(); K.toast('✔ ' + c.n + ' 표정을 새 그림으로 바꿨어', 'good', 2200); return true; }
+    if (a === 'dropall') { MOODS.forEach((x) => dropCand(W, c.id + '_' + x.m)); drawGen(); return true; }
+    return true;
+  }
+  function labChange(e) {
+    if (!gen || !gen.lab) return;
+    const W = gen.W, c = charOf(W, gen.lab.cid), t = e.target;
+    if (t.dataset.lab === 'mode') {
+      if (t.checked) { if (emoModeOf(W) !== 'paint') W.emoPrev = emoModeOf(W); W.emoMode = 'paint'; } else W.emoMode = W.emoPrev && W.emoPrev !== 'paint' ? W.emoPrev : 'gen';
+      A().touch();
+      K.toast(t.checked ? '앞으로 표정은 얼굴만 고쳐 그려' : '예전 방식(전체를 새로 그리기)으로 돌렸어', '', 2200);
+      return;
+    }
+    if (!c || !c.fx) return;
+    const bad = /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(t.value || '');
+    if ((t.dataset.fx || t.dataset.fxm) && bad) { K.toast('태그는 영어로 적어 줘', 'bad', 2500); drawGen(); return; }
+    if (t.dataset.fx === 'keep') c.fx.keep = safeTags(t.value).join(', ');
+    else if (t.dataset.fx === 'avoid') c.fx.avoid = tagList(t.value).join(', ');
+    else if (t.dataset.fxm) { const mm = c.fx.moods[t.dataset.fxm]; if (mm) mm.tags = safeTags(t.value).join(', ') || PAINT_DEF[t.dataset.fxm].tags; }
+    else if (t.dataset.fxs) { const mm = c.fx.moods[t.dataset.fxs]; if (mm) mm.st = +t.value || 0.65; }
+    else return;
+    A().touch();
+  }
+
   // ☑️ 여러 장 골라서 다시 그리기
   function selAction(a) {
     const W = gen.W;
+    if (a === 'lab') return openLab();
     if (a === 'start') { gen.selecting = true; gen.sel = new Set(); }
     else if (a === 'cancel') { gen.selecting = false; gen.sel = null; }
     else if (a === 'all') jobsOf(W).forEach((j) => gen.sel.add(j.name));
@@ -1256,24 +1902,28 @@
     const anGen = bases.reduce((n, b) => n + baseAnlas(W, charOf(W, b.cid)), 0) + bgs.length * st;
     const box = K.modal('<h2>🔄 ' + (jobs.length + extraEmos.length) + '장 다시 그리기</h2>' +
       '<p class="hint">' + [bases.length ? '기본 그림 ' + bases.length + '장' : '', emoCount ? '표정 ' + emoCount + '장' + (extraEmos.length ? ' (기본 그림에 맞춰 같이 ' + extraEmos.length + '장)' : '') : '', bgs.length ? '장소 ' + bgs.length + '장' : ''].filter(Boolean).join(' · ') + '</p>' +
-      (emoCount ? '<label class="fl">표정 그리는 방법<span class="seg" id="rmEmo"><button type="button" data-em="gen" class="on">새로 그리기 (장당 ' + REF_ANLAS + ' Anlas)</button><button type="button" data-em="aug">감정 바꾸기 (무료)</button></span></label><p class="hint small" id="rmEmoHint">기본 그림을 참조로 넣고 같은 구도로 표정만 바꿔서 새로 그려. 얼굴이 덜 달라져.</p>' : '') +
+      (emoCount ? '<label class="fl">표정 그리는 방법<span class="seg col" id="rmEmo"><button type="button" data-em="paint">얼굴만 고쳐 그리기</button><button type="button" data-em="gen">전체를 새로 그리기</button><button type="button" data-em="aug">감정 바꾸기 (무료)</button></span></label><p class="hint small" id="rmEmoHint"></p>' : '') +
       '<label class="fl">이번에만 더 넣을 태그 <small>영어, 쉼표로 · 고른 그림에만 들어가</small><input id="rmExtra" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="예: slight smile, closed mouth"></label>' +
       '<p>예상 약 <b id="rmAn"></b> Anlas <small class="dim">· 지금 남은 Anlas <span id="rmLeft">…</span></small></p>' +
       '<div class="mbtns"><button type="button" class="btn ghost" data-a="x">취소</button><button type="button" class="btn main" data-a="go">🔄 다시 그리기</button></div>', { box: 'small' });
-    let aug = false;
-    const showAn = () => { box.querySelector('#rmAn').textContent = String(anGen + (aug ? 0 : emoCount * REF_ANLAS)); };
+    let mode = emoModeOf(W) === 'aug' ? 'gen' : emoModeOf(W);
+    const HINT = { paint: '기본 그림에서 눈·눈썹·입만 다시 그려. 얼굴·옷·위치가 안 바뀌어. 인물마다 얼굴 위치를 한 번 확인해야 해.', gen: '기본 그림을 참조로 넣고 그림 전체를 새로 그려. 얼굴이나 옷이 조금씩 달라질 수 있어.', aug: '기본 그림에서 표정만 바꿔. 무료지만 성격에 안 맞게 과하게 나올 수 있어.' };
+    const perOf = () => (mode === 'paint' ? paintCostOf(W) : mode === 'gen' ? REF_ANLAS : 0);
+    const showAn = () => {
+      box.querySelector('#rmAn').textContent = String(anGen + emoCount * perOf());
+      box.querySelectorAll('#rmEmo [data-em]').forEach((x) => x.classList.toggle('on', x.dataset.em === mode));
+      const h = box.querySelector('#rmEmoHint'); if (h) h.textContent = HINT[mode];
+    };
     showAn();
     anlas('#rmLeft');
-    box.querySelectorAll('#rmEmo [data-em]').forEach((bt) => (bt.onclick = () => {
-      aug = bt.dataset.em === 'aug';
-      box.querySelectorAll('#rmEmo [data-em]').forEach((x) => x.classList.toggle('on', x === bt));
-      box.querySelector('#rmEmoHint').textContent = aug ? '기본 그림에서 표정만 바꿔. 무료지만 성격에 안 맞게 과하게 나올 수 있어.' : '기본 그림을 참조로 넣고 같은 구도로 표정만 바꿔서 새로 그려. 얼굴이 덜 달라져.';
-      showAn();
-    }));
+    box.querySelectorAll('#rmEmo [data-em]').forEach((bt) => (bt.onclick = () => { mode = bt.dataset.em; showAn(); }));
     box.querySelector('[data-a=x]').onclick = () => K.closeModal();
     box.querySelector('[data-a=go]').onclick = () => {
       const extra = cleanTags(box.querySelector('#rmExtra').value);
       if (/[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(box.querySelector('#rmExtra').value)) { K.toast('태그는 영어로 적어 줘 (예: slight smile)', 'bad', 3000); return; }
+      // 얼굴만 고쳐 그리기는 얼굴 위치를 확인한 인물만 (기본 그림을 다시 그리는 인물은 그 뒤에 확인)
+      const notReady = mode === 'paint' ? [...new Set(emos.map((j) => j.cid))].map((id) => charOf(W, id)).filter((c) => !fxReady(c)) : [];
+      if (notReady.length) { K.closeModal(); K.toast('먼저 ' + esc(notReady.map((c) => c.n).join('·')) + '의 얼굴 위치를 확인해 줘', 'bad', 3500); openLab(notReady[0].id); return; }
       K.closeModal();
       gen.extra = gen.extra || {};
       gen.aug = gen.aug || {};
@@ -1284,9 +1934,9 @@
         delete gen.failed[j.name];
         if (k) drop(W.id, k);
         if (extra) gen.extra[j.name] = extra;
-        if (j.kind === 'emo') gen.aug[j.name] = aug;
+        if (j.kind === 'emo') gen.aug[j.name] = mode;
       });
-      extraEmos.forEach((nm) => { gen.aug[nm] = aug; });
+      extraEmos.forEach((nm) => { gen.aug[nm] = mode; });
       gen.selecting = false;
       gen.sel = null;
       A().touch();
@@ -1300,7 +1950,7 @@
     const j = jobsOf(W).find((x) => x.name === name);
     if (!j) return;
     if (j.kind === 'base' && W.chars.some((c) => c.id === j.cid) && MOODS.some((m) => W.art[j.cid + '_' + m.m])) {
-      if (!(await K.confirm('기본 그림을 다시 만들면 표정 ' + MOODS.length + '개도 새 그림에 맞춰 다시 만들어' + (emoAug(W) ? ' (표정은 무료).' : ' (표정은 새로 그려서 장당 ' + REF_ANLAS + ' Anlas).'), '다시 만들기', '취소'))) return;
+      if (!(await K.confirm('기본 그림을 다시 만들면 표정 ' + MOODS.length + '개도 새 그림에 맞춰 다시 만들어' + (emoModeOf(W) === 'aug' ? ' (표정은 무료).' : emoModeOf(W) === 'paint' ? ' (얼굴 위치를 다시 확인한 뒤에 그려).' : ' (표정은 새로 그려서 장당 ' + REF_ANLAS + ' Anlas).'), '다시 만들기', '취소'))) return;
     }
     const k = W.art[name];
     if (j.kind === 'base') { const rk = W.art[j.cid + '_raw']; delete W.art[j.cid + '_raw']; if (rk) drop(W.id, rk); }
@@ -1337,7 +1987,9 @@
     });
   }
   function bindGen() {
+    $('#gList').onchange = labChange;
     $('#gList').onclick = async (e) => {
+      if (gen && gen.lab) { labClick(e); return; }
       const tb = e.target.closest('[data-tags]');
       if (tb && gen) { editTags(gen.W, tb.dataset.tags); return; }
       const sb = e.target.closest('[data-sel]');
@@ -1366,7 +2018,10 @@
       }
       const u = urlOf(W.id, k) || (await ensure(W.id, k).catch(() => ''));
       const box = K.modal('<h2>' + esc(j.label) + '</h2><div class="gbig' + (j.kind === 'bg' ? ' wide' : '') + '"><img src="' + (u || BLANK) + '" alt=""></div>' +
-        '<div class="mbtns"><button class="btn" data-a="redo">🔄 다시 만들기</button><button class="btn main" data-a="x">닫기</button></div>', { box: 'wide', closeOnBg: true });
+        (W.chk && W.chk[name] ? '<p class="warn small">⚠️ 검수에서 걸린 점: ' + W.chk[name].map(esc).join(' · ') + '</p>' : '') +
+        '<div class="mbtns">' + (W.chk && W.chk[name] ? '<button class="btn ghost" data-a="okay">괜찮아, 표시 지우기</button>' : '') + '<button class="btn" data-a="redo">🔄 다시 만들기</button><button class="btn main" data-a="x">닫기</button></div>', { box: 'wide', closeOnBg: true });
+      const okb = box.querySelector('[data-a=okay]');
+      if (okb) okb.onclick = () => { delete W.chk[name]; A().touch(); K.closeModal(); drawGen(); };
       box.querySelector('[data-a=x]').onclick = () => K.closeModal();
       box.querySelector('[data-a=redo]').onclick = () => { K.closeModal(); redo(W, name); };
     };
@@ -1452,6 +2107,6 @@
     openBuilder, hasDraft, remoteDraft, syncDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, putRef, manage, resume, stop, fillMissing, busy: busyGen,
     makeScene, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
     // 테스트용
-    _t: { cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
+    _t: { analyze, paintEmo, paintChecked, maskCanvases, guessBoxes, normBox, inspect, cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
   };
 })();

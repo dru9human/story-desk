@@ -370,3 +370,53 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .th.sel::after { background: #ffd36b; border-color: #ffd36b; content: '✔'; color: #3a2a00; font-size: 12px; line-height: 18px; text-align: center; font-weight: 700; }
 #gList.selecting .gname[data-rowsel], .gname[data-rowsel] { cursor: pointer; }
 #bEmo { margin-top: 6px; display: inline-flex; }
+/* 🧪 표정 고쳐 그리기 */
+#gen.labon .gbtns, #gen.labon .gbody > .hint, #gen.labon .gbar { display: none; }
+.lab { display: flex; flex-direction: column; gap: 10px; }
+.labtop { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+.labchips { display: flex; gap: 6px; flex-wrap: wrap; }
+.labchips .chip.on { background: #2b6aa5; border-color: #8fd0ff; color: #fff; }
+.labchips .chip:disabled { opacity: .4; }
+.labchips .chip small { opacity: .8; font-size: 11.5px; }
+.labcard { background: rgba(7, 24, 46, .86); border: 1px solid rgba(120, 190, 255, .25); border-radius: 14px; padding: 10px 12px; }
+.labface { display: flex; gap: 10px; align-items: flex-start; }
+.labinfo { flex: 1; min-width: 0; font-size: 13.5px; }
+.labinfo ul { margin: 4px 0 0; padding-left: 18px; }
+.labinfo li { margin: 2px 0; }
+.bxstage { position: relative; overflow: hidden; width: 100%; border-radius: 12px; background: #fff; border: 1px solid rgba(160, 210, 255, .4); touch-action: none; }
+.bxstage.small { width: 44%; max-width: 220px; flex: none; }
+.bxin { position: absolute; left: 0; top: 0; }
+.bxin img { width: 100%; height: 100%; display: block; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+.bxb { position: absolute; border: 2px solid #ff4fa3; background: rgba(255, 79, 163, .14); border-radius: 6px; box-sizing: border-box; }
+.bxb.off { border-style: dashed; border-color: #8a8f98; background: rgba(120, 120, 120, .12); }
+.bxb span { position: absolute; left: -2px; top: -19px; font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 5px; background: #ff4fa3; color: #fff; white-space: nowrap; }
+.bxb.off span { background: #8a8f98; }
+.bxstage.small .bxb span { display: none; }
+.bxstage.edit .bxb { cursor: move; }
+.bxstage.edit .bxb i { position: absolute; right: -11px; bottom: -11px; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid #ff4fa3; cursor: nwse-resize; }
+.bxt { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 2px; }
+.bxt .chip.on { background: #b03a78; border-color: #ff9bd0; color: #fff; }
+.lm { margin: 8px 0; }
+.lmh { display: flex; gap: 8px; align-items: baseline; }
+.lmh b { flex: none; color: #ffe9b0; }
+.lmh small { color: #bcd9f2; font-size: 12.5px; }
+.lmr { display: flex; gap: 6px; margin-top: 3px; }
+.lmr input { flex: 1; min-width: 0; font-size: 14px; }
+.lmr select { flex: none; width: 82px; font-size: 13px; }
+.cmp { border-top: 1px solid rgba(255, 255, 255, .1); padding: 8px 0; }
+.cmph { font-size: 14px; margin-bottom: 4px; }
+.okb { color: #9be7a8; font-size: 12.5px; }
+.cmpimgs { display: flex; gap: 8px; cursor: zoom-in; }
+.cmpimgs figure { flex: 1; margin: 0; text-align: center; min-width: 0; }
+.cmpimgs img, .cmpimgs .ph { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: 10px; background: radial-gradient(circle at 50% 40%, #24507c, #0e2a4b); border: 1px solid rgba(160, 210, 255, .3); display: flex; align-items: center; justify-content: center; }
+.cmpimgs figure.new img { border-color: #ffd36b; }
+.cmpimgs figcaption { font-size: 12px; color: #cfe6fa; margin-top: 2px; }
+.cmpwhy { margin: 4px 0 0; }
+.cmpbtns { display: flex; gap: 6px; margin-top: 6px; }
+.zseg { display: flex; margin: 8px auto 0; width: max-content; }
+.seg.col { display: flex; flex-direction: column; width: 100%; }
+.seg.col button { text-align: left; border-bottom: 1px solid rgba(255, 255, 255, .12); }
+.seg.col button:last-child { border-bottom: none; }
+.th { position: relative; }
+.th .chkb, .th .candb { position: absolute; left: 3px; top: 3px; font-style: normal; font-size: 12px; line-height: 16px; padding: 0 4px; border-radius: 6px; background: rgba(0, 0, 0, .6); }
+.th .candb { left: auto; right: 3px; background: #ffd36b; color: #3a2a00; font-weight: 700; }

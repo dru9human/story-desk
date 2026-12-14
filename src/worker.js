@@ -11,6 +11,8 @@ const FAIL_WINDOW = 15 * 60e3; // (15분 안에)
 const LOCK_MS = 30 * 60e3; // 30분 잠금
 const CHAT_10MIN = 60; // AI 호출: 10분에 60번
 const CHAT_DAY = 1500; // 하루 1500번
+const VIS_10MIN = 150; // 그림을 보여 주는 AI 호출(표정 살펴보기·검수): 대화와 따로 셈
+const VIS_DAY = 2500;
 const BODY_MAX = 900_000; // AI에 보내는 요청 최대 글자 수
 const STORY_MAX = 3_000_000; // 이야기 하나 최대 글자 수
 const STORIES_MAX = 300; // 이야기 최대 개수
@@ -101,8 +103,6 @@ async function api(req, env, url) {
     if (!key) return fail(400, `${NAME[p]} 키가 아직 설정되지 않았어. 클라우드플레어 설정에서 ${KEY[p]}를 넣어 줘.`);
     if (op === "models") return passThrough(await models(p, key, env));
     if (method !== "POST") return fail(405, "POST로만 부를 수 있어.");
-    const gate = await store.gate();
-    if (!gate.ok) return fail(429, gate.msg);
     const raw = await req.text();
     if (raw.length > BODY_MAX) return fail(413, "AI한테 보내는 글이 너무 길어. 배경이나 등장인물 설명을 줄여 줘.");
     let body;
@@ -112,6 +112,10 @@ async function api(req, env, url) {
       return fail(400, "요청 형식이 이상해.");
     }
     if (!body || typeof body !== "object") return fail(400, "요청 형식이 이상해.");
+    // 그림을 같이 보내는 호출(표정 살펴보기·검수)은 대화 횟수와 따로 세서, 표정을 그리는 동안 대화가 막히지 않게
+    const vis = Array.isArray(body.messages) && body.messages.some((m) => m && Array.isArray(m.content) && m.content.some((x) => x && x.type === "image_url"));
+    const gate = await store.gate(vis ? "vis" : "chat");
+    if (!gate.ok) return fail(429, gate.msg);
     return passThrough(await chat(p, body, key, env));
   }
 
@@ -274,12 +278,13 @@ export class Store extends DurableObject {
   async gate(kind = "chat") {
     const now = Date.now(),
       img = kind === "img",
-      key = img ? "rate:img" : "rate:chat";
+      vis = kind === "vis",
+      key = img ? "rate:img" : vis ? "rate:vis" : "rate:chat";
     const r = (await this.ctx.storage.get(key)) || { t: [], day: 0, dayStart: now };
     r.t = r.t.filter((x) => now - x < 600e3);
     if (now - r.dayStart > 864e5) (r.day = 0), (r.dayStart = now);
-    if (r.t.length >= (img ? IMG_10MIN : CHAT_10MIN)) return { ok: false, msg: img ? "10분 동안 그림을 너무 많이 그렸어. 조금 쉬었다가 해 줘." : "10분 동안 AI를 너무 많이 불렀어. 조금 쉬었다가 해 줘." };
-    if (r.day >= (img ? IMG_DAY : CHAT_DAY)) return { ok: false, msg: img ? "오늘 그릴 수 있는 그림 수를 다 썼어. 내일 다시 해 줘." : "오늘 부를 수 있는 횟수를 다 썼어. 내일 다시 해 줘." };
+    if (r.t.length >= (img ? IMG_10MIN : vis ? VIS_10MIN : CHAT_10MIN)) return { ok: false, msg: img ? "10분 동안 그림을 너무 많이 그렸어. 조금 쉬었다가 해 줘." : "10분 동안 AI를 너무 많이 불렀어. 조금 쉬었다가 해 줘." };
+    if (r.day >= (img ? IMG_DAY : vis ? VIS_DAY : CHAT_DAY)) return { ok: false, msg: img ? "오늘 그릴 수 있는 그림 수를 다 썼어. 내일 다시 해 줘." : "오늘 부를 수 있는 횟수를 다 썼어. 내일 다시 해 줘." };
     r.t.push(now);
     r.day++;
     await this.ctx.storage.put(key, r);
