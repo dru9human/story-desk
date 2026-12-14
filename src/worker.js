@@ -25,6 +25,7 @@ const base = (env, p) =>
 const json = (data, status = 200, more = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...more } });
 const fail = (status, error, extra = {}) => json({ error, ...extra }, status, { "x-local": "1" });
+const kindOf = (url) => (url.searchParams.get("kind") === "game" ? "game" : "story"); // 소설(story)과 게임 저장(game)을 따로 보여 준다
 const clamp = (v, lo, hi, def) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : def);
 
 async function digest(s) {
@@ -101,7 +102,7 @@ async function api(req, env, url) {
     return passThrough(await chat(p, body, key, env));
   }
 
-  if (path === "/api/stories" && method === "GET") return json(await store.list());
+  if (path === "/api/stories" && method === "GET") return json(await store.list(kindOf(url)));
 
   if (path === "/api/story") {
     const id = url.searchParams.get("id") || "";
@@ -119,7 +120,7 @@ async function api(req, env, url) {
         title = decodeURIComponent(req.headers.get("x-title") || "");
       } catch {}
       const updated = clamp(req.headers.get("x-updated"), 0, 9e15, Date.now());
-      const r = await store.write(id, title.slice(0, 120), updated, text);
+      const r = await store.write(id, title.slice(0, 120), updated, text, kindOf(url));
       return r.error ? fail(409, r.error) : json(r);
     }
     if (method === "DELETE") {
@@ -211,9 +212,12 @@ export class Store extends DurableObject {
     await this.ctx.storage.put("rate:chat", r);
     return { ok: true };
   }
-  async list() {
+  async list(kind = "story") {
     const m = await this.ctx.storage.list({ prefix: "meta:" });
-    return [...m.values()].map(({ id, title, updated, len }) => ({ id, title, updated, len })).sort((a, b) => b.updated - a.updated);
+    return [...m.values()]
+      .filter((x) => (x.kind || "story") === kind)
+      .map(({ id, title, updated, len }) => ({ id, title, updated, len }))
+      .sort((a, b) => b.updated - a.updated);
   }
   async read(id) {
     const meta = await this.ctx.storage.get("meta:" + id);
@@ -222,14 +226,14 @@ export class Store extends DurableObject {
     const parts = await this.ctx.storage.get(keys);
     return keys.map((k) => parts.get(k) || "").join("");
   }
-  async write(id, title, updated, text) {
+  async write(id, title, updated, text, kind = "story") {
     const old = await this.ctx.storage.get("meta:" + id);
     if (!old) {
       const count = (await this.ctx.storage.list({ prefix: "meta:" })).size;
       if (count >= STORIES_MAX) return { error: `이야기가 ${STORIES_MAX}개를 넘어서 더 만들 수 없어. 안 쓰는 이야기를 지워 줘.` };
     }
     const n = Math.max(1, Math.ceil(text.length / CHUNK));
-    const entries = { ["meta:" + id]: { id, title: title || "제목 없음", updated, len: text.length, chunks: n } };
+    const entries = { ["meta:" + id]: { id, title: title || "제목 없음", updated, len: text.length, chunks: n, kind: (old && old.kind) || kind } };
     for (let i = 0; i < n; i++) entries[`story:${id}:${i}`] = text.slice(i * CHUNK, (i + 1) * CHUNK);
     await this.ctx.storage.put(entries);
     if (old && old.chunks > n) await this.ctx.storage.delete(Array.from({ length: old.chunks - n }, (_, i) => `story:${id}:${n + i}`));

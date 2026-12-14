@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#071526">
+<title>아비스-7의 여름</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="game.css?v=1">
+</head>
+<body>
+
+<!-- 잠금 화면 (소설 책상과 같은 암호 문장) -->
+<div id="lock" class="lock" hidden>
+  <form id="lockForm" class="lockbox" autocomplete="off">
+    <div class="logo">🌊</div>
+    <h1>아비스-7의 여름</h1>
+    <p class="sub">노벨AI랑 자유롭게 대화하는 심해 연애 게임</p>
+    <input id="lockPass" type="password" placeholder="암호 문장 (소설 책상이랑 같아)" autocomplete="current-password" spellcheck="false">
+    <label class="chk"><input id="lockRemember" type="checkbox" checked> 이 기기에서 기억하기</label>
+    <button id="lockGo" class="btn main" type="submit">들어가기</button>
+    <div id="lockMsg" class="lockmsg"></div>
+  </form>
+</div>
+
+<!-- 시작 화면 -->
+<section id="title" class="screen" hidden>
+  <div class="tbox">
+    <div class="tlogo">🌊</div>
+    <h1>아비스-7의 여름</h1>
+    <p class="sub">수심 3천 미터, 21일 동안의 여름.<br>도윤 · 카이 · 그레이 · 태오와 마음껏 이야기해 봐.</p>
+    <div class="faces" id="tFaces"></div>
+    <div class="tbtns">
+      <button id="bContinue" class="btn main" hidden>▶ 이어하기</button>
+      <button id="bNewGame" class="btn">✦ 새 여름 시작</button>
+    </div>
+    <div id="saveList" class="savelist"></div>
+    <p class="hint">저장은 소설 책상 서버에 돼서, 폰에서 하다가 PC에서 이어 할 수 있어.</p>
+  </div>
+</section>
+
+<!-- 지도 (장소·사람 고르기) -->
+<section id="map" class="screen" hidden>
+  <header class="top">
+    <div class="when" id="mWhen"></div>
+    <div class="tools">
+      <button id="mMem" class="tb" title="기억 보기">📓<span class="lbl"> 기억</span></button>
+      <button id="mSet" class="tb" title="설정">⚙️</button>
+    </div>
+  </header>
+  <div class="mapbody">
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="places">🗺️ 장소로 가기</button>
+      <button class="tab" data-tab="people">👥 사람 찾아가기</button>
+    </div>
+    <div id="mPlaces" class="places"></div>
+    <div id="mPeople" class="people" hidden></div>
+    <div class="maprow">
+      <button id="mRest" class="btn ghost">🛏️ 내 방에서 쉬기 <small>(시간 넘기기)</small></button>
+    </div>
+  </div>
+</section>
+
+<!-- 만남 -->
+<section id="scene" class="screen" hidden>
+  <div class="bg" id="sBg"></div>
+  <header class="top over">
+    <button id="sLeave" class="tb" title="자리 뜨기">🚪<span class="lbl"> 자리 뜨기</span></button>
+    <div class="when" id="sWhen"></div>
+    <div class="tools">
+      <button id="sConfess" class="tb love" title="고백하기" hidden>💌<span class="lbl"> 고백</span></button>
+      <button id="sMem" class="tb" title="기억 보기">📓</button>
+      <button id="sSet" class="tb" title="설정">⚙️</button>
+    </div>
+  </header>
+  <div class="stage">
+    <img id="sChar" class="char" alt="">
+    <div class="nameplate" id="sName"></div>
+    <div class="fx" id="sFx"></div>
+  </div>
+  <div class="talk">
+    <div class="log" id="sLog" aria-live="polite"></div>
+    <div class="chips" id="sChips"></div>
+    <form class="inbox" id="sForm" autocomplete="off">
+      <button type="button" id="sAct" class="actbtn" title="행동으로 쓰기 (*행동*)" aria-pressed="false">🎭</button>
+      <textarea id="sInput" rows="1" placeholder="하고 싶은 말을 써 줘" spellcheck="false"></textarea>
+      <button type="submit" id="sSend" class="btn main send">보내기</button>
+    </form>
+    <div class="subbar">
+      <button id="sRetry" class="mini" title="방금 대답 다시 받기">↻ 다시</button>
+      <button id="sUndo" class="mini" title="방금 주고받은 걸 없던 일로">↶ 되돌리기</button>
+      <span id="sLeft" class="left"></span>
+    </div>
+  </div>
+</section>
+
+<!-- 엔딩 -->
+<section id="ending" class="screen" hidden>
+  <div class="ebox" id="eBox"></div>
+</section>
+
+<script src="../kit.js"></script>
+<script src="data.js?v=1"></script>
+<script src="game.js?v=1"></script>
+</body>
+</html>
