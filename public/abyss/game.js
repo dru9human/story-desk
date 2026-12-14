@@ -17,7 +17,14 @@
   const RECENT_KEEP = 4500; // 접고 나서 통째로 남겨 둘 최근 대화
   const NOTES_MAX = 2600; // 기억 노트가 이보다 길면 다시 압축
   const PINS_MAX = 40, RUMORS_MAX = 30, RUMORS_SHOW = 10;
-  const LEN = { short: { tok: 450, n: '짧게' }, mid: { tok: 700, n: '보통' }, long: { tok: 1000, n: '길게' } };
+  const LEN = {
+    short: { tok: 450, n: '짧게', lines: 4, rule: '- 한 번에 짧게: 행동 0~2줄 + 대사 1~3마디. {나가} 대답할 틈을 남기고 끝내.' },
+    mid: { tok: 900, n: '보통', lines: 6, rule: '- 행동(나레이션) 1~3줄 + 대사 2~4마디로 써. 행동 줄에는 표정·몸짓·분위기를 한두 문장으로 생생하게 그려. {나가} 대답할 틈을 남기고 끝내.' },
+    long: { tok: 1300, n: '길게', lines: 8, rule: '- 행동(나레이션) 2~4줄 + 대사 3~5마디로 풍부하게 써. 행동 줄마다 표정·몸짓·목소리·주변 분위기를 한두 문장으로 그려 줘. {나가} 대답할 틈을 남기고 끝내.' },
+  };
+  const lenOf = () => LEN[(G && G.ai && G.ai.len) || 'mid'] || LEN.mid;
+  // 호감도가 이만큼이면 고백 전이어도 연인처럼 대함 (연인 단계의 min)
+  const loveAff = () => (D.STAGES[4] && D.STAGES[4].min) || 101;
   const SCENE_AUTO = 1; // 대화 AI가 알아서 그리는 특별 장면은 만남마다 한 번까지
 
   // 지금 세계의 플레이어 이름과 조사 ({나가} → 해솔이 / 하루가)
@@ -27,7 +34,8 @@
     return String(str).replace(/\{나(가|는|를|와|랑|야)?\}/g, (_, j) => !j ? n : j === '가' ? iga(n) : j === '는' ? eunneun(n) : j === '를' ? josa(n, '을', '를') : j === '와' ? josa(n, '과', '와') : j === '랑' ? josa(n, '이랑', '랑') : josa(n, '아', '야'));
   }
   function SYS(cid) {
-    const lover = !!(cid && G && G.rel && G.rel[cid] && G.rel[cid].lover);
+    const r = cid && G && G.rel && G.rel[cid];
+    const lover = !!(r && r.lover), close = lover || !!(r && r.aff >= loveAff());
     return M([
       '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」에서 한 인물을 연기하는 배우야.',
       '- 반드시 자연스러운 한국어로만 써. 영어·한자·일본어를 섞지 마.',
@@ -36,12 +44,13 @@
       '- [고정 메모]와 [기억 노트]는 실제로 있었던 일이야. 잊거나 어긋나게 말하지 마. 기억나는 일은 자연스럽게 꺼내도 돼.',
       '- {나가} *별표* 안에 쓴 건 {나}의 행동이야. 그 행동에 몸짓과 말로 반응해.',
       '- 별표가 없어도 인물을 이름으로 가리키며 \'~한다\', \'~해 줘\'로 끝나는 문장은 {나}의 대사가 아니라 행동 설명이야.',
-      lover ? '- 둘은 사귀는 사이야. 손잡기·포옹·키스 같은 스킨십은 자연스럽고 다정하게 받아 줘. 부끄러워해도 좋아하는 티가 나게, 선을 긋지는 마.'
+      close ? (lover ? '- 둘은 사귀는 사이야.' : '- 아직 사귀자는 말은 안 했지만, 둘은 서로 마음이 아주 깊어.') +
+          ' 손잡기·포옹·키스 같은 스킨십은 좋아서 다정하게 받아 줘. 사람이 있는 곳이라 부끄러워할 수는 있어도, 싫다고 하거나 밀어내거나 그만하라고 하지는 마. 좋아하는 마음이 보이게 받아들여.'
         : '- 관계 단계에 맞게 반응해. 아직 가깝지 않은데 스킨십이나 고백이 오면 당황하거나 선을 그어.',
-      '- 설렘은 천천히, 간질간질하게. 감정은 설명하지 말고 ' + (D.BODY || '표정·몸짓·말끝') + '으로 보여 줘.',
-      '- 한 번에 짧게: 행동 0~2줄 + 대사 1~3마디. {나가} 대답할 틈을 남기고 끝내.',
+      '- 설렘은 천천히, 간질간질하게. 감정은 ' + (D.BODY || '표정·몸짓·말끝') + ', 그리고 주변 분위기 묘사로 생생하게 보여 줘.',
+      lenOf().rule,
       '- 호감도는 냉정하게 매겨. 평범한 대화는 0이나 +1, 마음을 움직인 말·행동만 +2~+3, +4~+5는 아주 드문 큰 순간이야. ' +
-        (lover ? '무례하거나 같은 칭찬을 되풀이하면 -1~-5. 연인 사이의 스킨십 때문에 호감도를 깎지는 마.' : '무례하거나, 같은 칭찬을 되풀이하거나, 관계에 비해 너무 앞서 가면 -1~-5.'),
+        (close ? '무례하거나 같은 칭찬을 되풀이하면 -1~-5. 스킨십 때문에 호감도를 깎지는 마.' : '무례하거나, 같은 칭찬을 되풀이하거나, 관계에 비해 너무 앞서 가면 -1~-5.'),
       '- 정해진 형식 말고는 아무것도 쓰지 마.',
     ].join('\n'));
   }
@@ -322,9 +331,9 @@
     return [
       '[출력 형식] 아래 줄들만, 이 순서로 써. 줄마다 맨 앞에 「표정:」「대사:」 같은 이름표를 꼭 붙여. 값만 쓰면 안 돼. 다른 말·제목·설명은 쓰지 마.',
       '표정: (' + moodGuide(cid) + ' 중 하나의 글자)',
-      '행동: (' + n + '의 행동·표정을 3인칭으로 짧게. 없으면 이 줄은 빼)',
+      '행동: (' + n + '의 행동·표정·분위기를 3인칭으로 ' + (lenOf() === LEN.short ? '짧게' : '한두 문장으로 생생하게') + '. 없으면 이 줄은 빼)',
       '대사: (' + n + iga(n).slice(n.length) + ' 하는 말. 따옴표 없이)',
-      '(행동:과 대사:는 필요하면 번갈아 여러 번 써도 돼. 합쳐서 4줄 안으로)',
+      '(행동:과 대사:는 필요하면 번갈아 여러 번 써도 돼. 합쳐서 ' + lenOf().lines + '줄 안으로)',
       '호감도: ' + (mode === 'greet' ? '0 (인사 차례라 0으로 써)' : '(이번 ' + ME() + '의 말·행동에 대한 ' + n + '의 마음 변화. -5~+5 정수와 괄호 속 짧은 이유. 예: +1 (같이 웃어 줘서))'),
       '추천: (' + iga(ME()) + ' 할 말이나 행동 3개를 한 줄에 | 로 나눠서. 행동은 *' + josa(n, '을', '를') + ' 꼭 안아 준다*처럼 별표로. ' + n + '의 입장으로 쓰지 마. 각각 25자 안, 서로 다르게)',
       "고정: (새로 생긴 약속·고백·첫 경험·중요한 비밀이 있을 때만 한 줄로. 없으면 '없음')",
@@ -339,9 +348,10 @@
     const blocks = [];
     blocks.push('[세계]\n' + D.WORLD);
     blocks.push('[인물: ' + c.n + ']\n' + c.sheet);
-    const next = D.STAGES[stg + 1] && stg < 3 ? ' (다음 단계 「' + D.STAGES[stg + 1].n + '」까지 ' + Math.max(0, D.STAGES[stg + 1].min - r.aff) + ')' : '';
-    let rel = '호감도 ' + r.aff + '/100 · 단계: ' + D.STAGES[stg].n + next + ' · 만난 횟수 ' + r.met + '번';
-    rel += '\n지금 단계에서의 태도: ' + D.STAGES[stg].g + '\n' + josa(ME(), '을', '를') + ' 부르는 말: ' + c.call;
+    const next = D.STAGES[stg + 1] && stg < 4 && !r.lover ? ' (다음 단계 「' + D.STAGES[stg + 1].n + '」까지 ' + Math.max(0, D.STAGES[stg + 1].min - r.aff) + ')' : '';
+    let rel = '호감도 ' + r.aff + ' · 단계: ' + D.STAGES[stg].n + (stg === 4 && !r.lover ? '(고백 전)' : '') + next + ' · 만난 횟수 ' + r.met + '번';
+    const att = stg === 4 && !r.lover ? '아직 사귀자는 말은 안 했지만 서로 마음이 아주 깊어. 연인처럼 다정하고, 스킨십도 좋아서 받아 줘.' : D.STAGES[stg].g;
+    rel += '\n지금 단계에서의 태도: ' + att + '\n' + josa(ME(), '을', '를') + ' 부르는 말: ' + c.call;
     if (G.lover && G.lover !== cid) rel += '\n(' + eunneun(ME()) + ' 지금 ' + C(G.lover).n + iga(C(G.lover).n).slice(C(G.lover).n.length) + '랑 사귀는 중이야. ' + c.n + eunneun(c.n).slice(c.n.length) + ' 그걸 알아.)';
     blocks.push('[관계]\n' + rel);
     let nowTxt = G.day + '일째 ' + D.SLOTS[G.slot] + ' · ' + P.n + ' (' + P.d + ').';
@@ -401,7 +411,7 @@
     blocks.push('[인물: ' + n + ']\n' + c.sheet);
     const know = D.LI.map((l) => {
       const L = C(l), rr = R(l);
-      return '- ' + L.n + ' (' + L.sp + ', ' + L.role + '): ' + L.know + ' / 요즘 ' + ME() + '에 대한 마음: ' + D.HEART[D.stageOf(rr.aff, rr.lover)] + (c === D.extras.sera ? ' (세라의 분석: 호감도 약 ' + Math.round(rr.aff / 5) * 5 + '%)' : '') + ' / 보통 있는 곳: 아침 ' + D.places[L.at[0]].n + ', 낮 ' + D.places[L.at[1]].n + ', 밤 ' + D.places[L.at[2]].n;
+      return '- ' + L.n + ' (' + L.sp + ', ' + L.role + '): ' + L.know + ' / 요즘 ' + ME() + '에 대한 마음: ' + D.HEART[Math.min(D.stageOf(rr.aff, rr.lover), rr.lover ? 4 : 3)] + (c === D.extras.sera ? ' (세라의 분석: 호감도 약 ' + Math.round(rr.aff / 5) * 5 + '%)' : '') + ' / 보통 있는 곳: 아침 ' + D.places[L.at[0]].n + ', 낮 ' + D.places[L.at[1]].n + ', 밤 ' + D.places[L.at[2]].n;
     }).join('\n');
     blocks.push('[네가 아는 것] (' + iga(ME()) + ' 물으면 힌트로 조금씩만)\n' + know);
     let nowTxt = G.day + '일째 ' + D.SLOTS[G.slot] + ' · ' + P.n + ' (' + P.d + '). 이번 수다에서 ' + iga(ME()) + ' 말한 횟수: ' + (G.meet ? G.meet.talk : 0) + '/' + D.XTALK_MAX + '.';
@@ -679,7 +689,7 @@
   /* ───────── 지도 ───────── */
   function heart(cid) {
     const r = R(cid), s = stageOf(cid);
-    return '<span class="hbar s' + s + '"><i style="width:' + r.aff + '%"></i></span>';
+    return '<span class="hbar s' + s + '"><i style="width:' + Math.min(100, r.aff) + '%"></i></span>';
   }
   function showMap() {
     if (!G) return;
@@ -943,10 +953,10 @@
       let d = mode === 'greet' || m.x ? 0 : p.delta;
       if (mode === 'confess') d = confessOk ? Math.max(d, 3) : -5;
       // 연인이면 스킨십 행동으로는 호감도가 안 깎임 (AI가 깎아도 0으로)
-      if (d < 0 && r.lover && mode === 'say' && isSkin(input)) d = 0;
+      if (d < 0 && (r.lover || r.aff >= loveAff()) && mode === 'say' && isSkin(input)) d = 0;
       if (d > 0) d = Math.max(0, Math.min(d, D.GAIN_MEET - m.gain, D.GAIN_DAY - (G.gainDay[cid] || 0)));
       if (d) {
-        r.aff = Math.max(0, Math.min(100, r.aff + d));
+        r.aff = Math.max(0, r.aff + d); // 100을 넘어서도 오름
         m.gain += d;
         G.gainDay[cid] = (G.gainDay[cid] || 0) + d;
         r.log.push({ r: 'note', k: d > 0 ? 'up' : 'down', t: (d > 0 ? '❤️ +' + d : '💔 ' + d) + (p.why ? ' · ' + p.why : '') });
@@ -1570,7 +1580,7 @@
     const box = K.modal('<h2>❓ 하는 법</h2><ul class="help">' +
       '<li><b>하루는 아침·낮·밤 세 번.</b> 장소로 가거나 사람을 찾아가서 이야기하면 그 시간이 지나가. 🛏️ 내 방에서 쉬어도 시간이 지나.</li>' +
       '<li><b>말은 자유롭게.</b> 🎭를 켜면 행동(*별표*)으로 들어가. 노란 추천 대답을 눌러도 돼.</li>' +
-      '<li><b>한 번 만나면 10번까지</b> 말할 수 있어. 호감도는 한 번 만날 때 +' + D.GAIN_MEET + ', 하루에 +' + D.GAIN_DAY + '까지만 올라. 사흘 넘게 안 만나면 조금씩 식어.</li>' +
+      '<li><b>한 번 만나면 10번까지</b> 말할 수 있어. 호감도는 한 번 만날 때 +' + D.GAIN_MEET + ', 하루에 +' + D.GAIN_DAY + '까지만 올라. 사흘 넘게 안 만나면 조금씩 식어. 호감도는 100을 넘어서도 오르고, ' + loveAff() + '부터는 고백 전이어도 연인처럼 대해 줘.</li>' +
       (D.XLI.length ? '<li><b>💬 ' + esc(D.HOME) + ' 사람들</b>(' + D.XLI.map((c) => esc(C(c).n)).join('·') + ')' + josa(C(D.XLI[D.XLI.length - 1]).n, '이랑', '랑').slice(C(D.XLI[D.XLI.length - 1]).n.length) + ' 수다 떨면 좋아하는 것·소문 같은 힌트를 들을 수 있어. 시간은 안 흐르고, 한 시간대에 한 번씩.</li>' : '') +
       '<li><b>💌 고백</b>은 ❤️ 70(썸)부터 할 수 있지만 ' + D.CONFESS_OK + '는 넘어야 받아 줘 (' + esc(D.FEST.short) + ' 밤엔 ' + (D.CONFESS_OK - 5) + '). 실패하면 ' + D.CONFESS_COOL + '일 동안 다시 못 해.</li>' +
       '<li><b>21일째 밤</b>엔 ' + esc(josa(D.FEST.n, '이야', '야')) + '. 같이 갈 사람을 골라 봐.</li>' +
