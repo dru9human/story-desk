@@ -942,6 +942,8 @@
       // 호감도 (만남당·하루당 오를 수 있는 양이 정해져 있어)
       let d = mode === 'greet' || m.x ? 0 : p.delta;
       if (mode === 'confess') d = confessOk ? Math.max(d, 3) : -5;
+      // 연인이면 스킨십 행동으로는 호감도가 안 깎임 (AI가 깎아도 0으로)
+      if (d < 0 && r.lover && mode === 'say' && isSkin(input)) d = 0;
       if (d > 0) d = Math.max(0, Math.min(d, D.GAIN_MEET - m.gain, D.GAIN_DAY - (G.gainDay[cid] || 0)));
       if (d) {
         r.aff = Math.max(0, Math.min(100, r.aff + d));
@@ -1010,6 +1012,13 @@
       if (!actHint) { actHint = true; K.toast('🎭 행동을 쓴 문장이라 행동으로 넣었어', '', 2200); }
     }
     return turn('say', t);
+  }
+  // 스킨십 행동인지 (별표 속 행동만 봄). 때리기·밀치기처럼 아프게 하는 건 빼
+  const SKIN_RE = /(안아|안는|안고|안긴|안겨|안기|껴안|끌어안|포옹|허그|키스|입맞|뽀뽀|손을\s*(꼭\s*)?잡|손잡|깍지|쓰다듬|쓰담|토닥|기대|기댄|팔짱|볼을|볼에|이마에|코를|비비|부비|머리를|귀를|꼬리를|손등|업어|업는|무릎|팔베개|어루만|감싸)/;
+  const HURT_RE = /(때리|때린|때려|밀치|밀쳐|떠밀|걷어차|발로\s*차|꼬집|할퀴|뺨|주먹|넘어뜨|목을\s*조|세게\s*친|머리를\s*친)/;
+  function isSkin(t) {
+    const acts = (String(t || '').match(/\*[^*]+\*/g) || []).join(' ');
+    return !!acts && SKIN_RE.test(acts) && !HURT_RE.test(acts);
   }
   // "도윤을 밀어서 넘어뜨린다", "도윤의 귀를 만져줘"처럼 인물을 이름으로 가리키며 행동을 쓴 문장인지
   let actHint = false;
