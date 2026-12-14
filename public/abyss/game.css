@@ -346,3 +346,11 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .gname .tagb { margin-left: auto; }
 .gnote { font-size: 12px; align-self: center; }
 #tgText { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+/* 💭 속마음 · 버전 · 이름표 */
+.inner { background: rgba(255, 214, 236, .07); border-left: 3px solid #ff9ecb; border-radius: 8px; padding: 8px 12px; margin: 4px 0 6px; }
+.inner p { margin: 0; font-style: italic; line-height: 1.6; color: #ffe3f1; }
+.inner p.dim { font-style: normal; color: #9fc3e3; }
+#sName { cursor: pointer; }
+#sName .memtip { font-size: 12px; opacity: .7; }
+.verbox { margin-top: 14px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .12); }
+.verbox .hint { margin: 4px 0 6px; }

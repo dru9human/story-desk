@@ -837,7 +837,8 @@
   }
   function renderName() {
     const m = G.meet, c = C(m.cid), r = R(m.cid);
-    $('#sName').innerHTML = '<b style="color:' + c.c + '">' + c.n + '</b> <small>' + c.sp + ' · ' + c.role + '</small><div class="rel">' + (m.x ? '💬 수다 중 · 시간은 안 흘러' : (r.lover ? '💕 연인' : D.STAGES[stageOf(m.cid)].n) + ' · ❤️ <span id="sAff">' + r.aff + '</span>' + heart(m.cid)) + '</div>';
+    $('#sName').title = '눌러서 ' + c.n + '의 기억·속마음 보기';
+    $('#sName').innerHTML = '<b style="color:' + c.c + '">' + c.n + '</b> <small>' + c.sp + ' · ' + c.role + '</small> <span class="memtip">📓</span><div class="rel">' + (m.x ? '💬 수다 중 · 시간은 안 흘러' : (r.lover ? '💕 연인' : D.STAGES[stageOf(m.cid)].n) + ' · ❤️ <span id="sAff">' + r.aff + '</span>' + heart(m.cid)) + '</div>';
     const can = canConfess(m.cid);
     $('#sConfess').hidden = !can;
   }
@@ -1433,6 +1434,26 @@
   }
 
   /* ───────── 기억 창 ───────── */
+  // 💭 속마음: 지금 이 인물이 {나}에 대해 속으로 하는 생각 (그 인물의 1인칭 혼잣말)
+  async function innerThought(cid) {
+    const c = C(cid), r = R(cid), x = isX(cid), me = ME();
+    const sys = '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」에서 ' + c.n + '의 속마음을 대신 적는 작가야. 한국어로만 써. 영어·한자를 섞지 마.';
+    const blocks = ['[인물: ' + c.n + ']\n' + c.sheet];
+    if (!x) blocks.push('[관계]\n호감도 ' + r.aff + ' · 단계: ' + (r.lover ? '연인(사귀는 중)' : D.STAGES[stageOf(cid)].n));
+    if (r.pins.length) blocks.push('[고정 메모]\n' + r.pins.map((p) => '- ' + p.t).join('\n'));
+    if (r.notes.trim()) blocks.push('[기억 노트]\n' + r.notes.trim().slice(-1500));
+    const recent = r.log.slice(-24).map((e) => lineOf(cid, e)).filter(Boolean).join('\n');
+    if (recent) blocks.push('[최근 대화]\n' + recent);
+    blocks.push('[할 일]\n' + iga(c.n) + ' 지금 ' + me + '에 대해 속으로 하고 있는 생각을 ' + c.n + '의 1인칭 혼잣말로 3~5문장 써. ' +
+      (x ? '연애 감정 말고, ' + me + '에 대한 솔직한 인상과 요즘 생각을 담아.' : '겉으로는 말 못 한 마음, 요즘 신경 쓰이는 일, ' + me + '에게 바라는 것을 담아.') +
+      ' 말투는 ' + c.n + '답게. 따옴표·제목·설명 없이 본문만.');
+    const res = await ai(sys, M(blocks.join('\n\n')), { tok: 500, temp: 0.85 });
+    const t = String(res.text || '').replace(/^\s*(속마음|혼잣말)\s*[:：]\s*/, '').replace(/^["“「『]+|["”」』]+$/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 500);
+    if (!t) throw new Error('속마음을 못 엿봤어. 다시 눌러 줘.');
+    r.inner = { t, d: G.day, s: G.slot };
+    touch();
+    return t;
+  }
   function memoryModal(first) {
     let cur = first || (G.meet ? G.meet.cid : D.LI[0]);
     const box = K.modal('<h2>📓 기억</h2><div class="mtabs">' + D.LI.map((c) => '<button data-t="' + c + '">' + C(c).n + '</button>').join('') + '<span class="msep"></span>' + D.XLI.map((c) => '<button class="xt" data-t="' + c + '">' + C(c).n + '</button>').join('') + '<button data-t="rumor">📢 소문</button></div><div id="memBody"></div><div class="mbtns"><button class="btn main" data-a="x">닫기</button></div>', { box: 'wide mem', closeOnBg: true });
@@ -1452,6 +1473,9 @@
       const unsum = textOf(cur, r.log.slice(r.sumUpTo)).length;
       body.innerHTML =
         '<div class="memhead"><img src="' + img(cur + '_n') + '" alt=""><div><b>' + c.n + '</b> · ' + (isX(cur) ? '💬 조연' : (r.lover ? '💕 연인' : D.STAGES[stageOf(cur)].n) + ' · ❤️ ' + r.aff) + '<br><small class="dim">대화 ' + r.log.filter((e) => e.r === 'me').length + '번 · 아직 요약 안 한 최근 대화 ' + unsum.toLocaleString('ko-KR') + '자 (통째로 기억)</small></div></div>' +
+        '<h3>💭 속마음 <small class="dim">' + (r.inner ? r.inner.d + '일째 ' + (D.SLOTS[r.inner.s] || '') + ' 기준' : 'AI가 지금 ' + esc(c.n) + '의 마음을 엿봐 줘') + '</small></h3>' +
+        '<div class="inner">' + (r.inner ? '<p>' + esc(r.inner.t) + '</p>' : '<p class="dim">아직 안 엿봤어.</p>') + '</div>' +
+        '<div class="row"><small class="dim">기억과 최근 대화를 보고 써</small><button class="btn ghost" id="innerGo">' + (r.inner ? '💭 다시 엿보기' : '💭 속마음 엿보기') + '</button></div>' +
         '<h3>📌 고정 메모 <small class="dim">절대 안 빠져. 이름·약속·첫 키스 같은 것</small></h3><div class="pins">' +
         (r.pins.length ? r.pins.map((p, i) => '<div class="pinrow"><span class="pd">' + (p.auto ? '자동' : '직접') + '</span><input data-pi="' + i + '" value="' + esc(p.t) + '"><button data-pdel="' + i + '" title="지우기">✕</button></div>').join('') : '<p class="dim">아직 없어. 대화 옆 📌을 누르거나 아래에 적어 줘.</p>') +
         '</div><div class="pinadd"><input id="pinNew" placeholder="새 고정 메모 (예: 토요일마다 같이 산책하기로 했다)"><button class="btn" id="pinAdd">추가</button></div>' +
@@ -1461,6 +1485,16 @@
       body.querySelectorAll('[data-pdel]').forEach((el) => (el.onclick = () => { r.pins.splice(+el.dataset.pdel, 1); touch(); draw(); }));
       body.querySelector('#pinAdd').onclick = () => { const v = body.querySelector('#pinNew').value.trim(); if (!v) return; r.pins.push({ id: newId(), t: v, auto: false }); touch(); draw(); };
       body.querySelector('#pinNew').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); body.querySelector('#pinAdd').click(); } };
+      body.querySelector('#innerGo').onclick = async () => {
+        if (busy) return;
+        const bt = body.querySelector('#innerGo');
+        bt.disabled = true; bt.textContent = '엿보는 중…';
+        ctrl = new AbortController();
+        setBusy(true, '💭 ' + C(cur).n + '의 속마음을 엿보는 중…');
+        try { await innerThought(cur); }
+        catch (e) { if (e.name !== 'AbortError') K.toast(esc(e.message), 'bad', 5000); }
+        finally { ctrl = null; setBusy(false); draw(); }
+      };
       const ed = body.querySelector('#noteEd');
       ed.oninput = () => { r.notes = ed.value; body.querySelector('#noteLen').textContent = r.notes.length.toLocaleString('ko-KR') + '자'; touch(); };
       body.querySelector('#noteNow').onclick = async () => {
@@ -1476,6 +1510,23 @@
       };
     }
     draw();
+  }
+
+  /* ───────── 버전 ───────── */
+  const BUILD = { version: document.documentElement.dataset.version || '', updated: document.documentElement.dataset.updated || '' };
+  const releasedAt = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d); };
+  const newerThan = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+  async function checkVersion(box) {
+    const st = box.querySelector('#verStatus'), bt = box.querySelector('#verReload');
+    if (!st) return;
+    try {
+      const res = await fetch('./?check=' + Date.now(), { cache: 'no-store' });
+      const html = res.ok ? await res.text() : '';
+      const live = (html.match(/data-version="([^"]+)"/) || [])[1], liveAt = (html.match(/data-updated="([^"]+)"/) || [])[1];
+      if (!live) throw new Error('no version');
+      if (newerThan(live, BUILD.version)) { st.textContent = '사이트에 새 버전 V' + live + (liveAt ? ' (' + releasedAt(liveAt) + ')' : '') + '이 올라와 있어. 아래 버튼을 누르면 받아.'; bt.hidden = false; }
+      else st.textContent = '최신 버전이야.';
+    } catch (e) { st.textContent = '새 버전이 있는지는 확인하지 못했어. 인터넷 연결을 확인해 줘.'; }
   }
 
   /* ───────── 설정 창 ───────── */
@@ -1496,6 +1547,7 @@
       (G.world ? '<h3>🌍 이 세계</h3><div class="mbtns left"><button class="btn ghost" id="setArt">🎨 그림 보기·다시 만들기</button></div>' : '') +
       '<h3>💾 저장</h3><div class="mbtns left"><button class="btn ghost" id="setExport">백업 파일로 내보내기</button><label class="btn ghost">백업 파일 불러오기<input id="setImport" type="file" accept=".json,application/json" hidden></label></div>' +
       '<h3>🏠 처음으로</h3><div class="mbtns left"><button class="btn ghost" id="setTitle">처음 화면으로</button><button class="btn danger" id="setNew">' + (G.world ? '같은 세계로 처음부터' : '새 여름 시작') + '</button></div>' +
+      '<div class="verbox"><b>버전</b> V' + esc(BUILD.version) + ' <small class="dim">' + (BUILD.updated ? esc(releasedAt(BUILD.updated)) + ' 업데이트' : '') + '</small><p class="hint" id="verStatus">사이트에 더 새 버전이 있는지 보는 중…</p><button type="button" class="btn small" id="verReload" hidden>새 버전 받기</button></div>' +
       '<div class="mbtns"><button class="btn main" data-a="x">닫기</button></div>', { box: 'set', closeOnBg: true });
     box.querySelector('[data-a=x]').onclick = () => K.closeModal();
     box.querySelectorAll('[data-len]').forEach((b) => (b.onclick = () => { a.len = b.dataset.len; box.querySelectorAll('[data-len]').forEach((x) => x.classList.toggle('on', x === b)); touch(); }));
@@ -1552,6 +1604,8 @@
       } catch (x) { K.toast(esc(x.message || '파일을 읽지 못했어'), 'bad', 4000); }
     };
     box.querySelector('#setTitle').onclick = () => { K.closeModal(); flush(); showTitle(); };
+    box.querySelector('#verReload').onclick = () => { flush(); location.reload(); };
+    checkVersion(box);
     box.querySelector('#setNew').onclick = async () => {
       if (!(await K.confirm('지금 저장은 그대로 두고, ' + (G.world ? '같은 세계에서' : '새 여름을') + ' 처음부터 시작할까?', '새로 시작', '취소'))) return;
       K.closeModal();
@@ -1650,6 +1704,7 @@
     $('#mMem').onclick = () => memoryModal();
     $('#mSet').onclick = () => settingsModal();
     $('#sMem').onclick = () => memoryModal();
+    $('#sName').onclick = () => { if (G && G.meet && !busy) memoryModal(G.meet.cid); };
     $('#sSet').onclick = () => settingsModal();
     $('#sLeave').onclick = () => leave();
     $('#sConfess').onclick = () => confess();
