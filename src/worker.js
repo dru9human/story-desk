@@ -2,7 +2,8 @@
    - /api/* 만 여기서 처리하고, 나머지 화면 파일은 public/ 에서 바로 나간다.
    - AI 키는 클라우드플레어 비밀값에만 있고, 브라우저로는 절대 나가지 않는다.
    - 암호 문장(PASSPHRASE)이 맞아야 AI를 부르거나 이야기를 읽고 쓸 수 있다.
-   - 이야기와 잠금·호출 횟수 기록은 Durable Object(Store) 하나에 저장한다. */
+   - 이야기와 잠금·호출 횟수 기록은 Durable Object(Store) 하나에 저장한다.
+   - 게임 그림: /api/nai/* 는 노벨AI 그림 서버로 그대로 넘기고(키는 여기서만 붙임), /api/img 는 만든 그림을 보관한다. */
 import { DurableObject } from "cloudflare:workers";
 
 const FAIL_MAX = 8; // 이만큼 틀리면
@@ -14,6 +15,11 @@ const BODY_MAX = 900_000; // AI에 보내는 요청 최대 글자 수
 const STORY_MAX = 3_000_000; // 이야기 하나 최대 글자 수
 const STORIES_MAX = 300; // 이야기 최대 개수
 const CHUNK = 250_000; // 저장 칸 하나에 넣는 글자 수 (한글 3바이트 → 750KB, 칸 한도 2MB 안)
+const IMG_10MIN = 120; // 그림 그리기(노벨AI): 10분에 120장
+const IMG_DAY = 1500; // 하루 1500장
+const NAI_BODY_MAX = 14_000_000; // 그림 요청 최대 크기 (참조 그림 포함)
+const IMG_MAX = 1_800_000; // 저장하는 그림 한 장 최대 크기 (칸 한도 2MB 안)
+const IMG_PER_WORLD = 600; // 세계 하나에 저장할 수 있는 그림 수
 
 const NAME = { novelai: "노벨AI", gemini: "제미나이", grok: "그록" };
 const KEY = { novelai: "NOVELAI_KEY", gemini: "GEMINI_KEY", grok: "XAI_KEY" };
@@ -100,6 +106,64 @@ async function api(req, env, url) {
     }
     if (!body || typeof body !== "object") return fail(400, "요청 형식이 이상해.");
     return passThrough(await chat(p, body, key, env));
+  }
+
+  // 노벨AI 그림: 그리기(generate-image) · 표정 바꾸기(augment-image) · 남은 Anlas
+  const nai = path.match(/^\/api\/nai\/(image|augment|account)$/);
+  if (nai) {
+    const key = env.NOVELAI_KEY;
+    if (!key) return fail(400, "노벨AI 키가 아직 설정되지 않았어. 클라우드플레어 설정에서 NOVELAI_KEY를 넣어 줘.");
+    const ib = String(env.NOVELAI_IMAGE_BASE || "https://image.novelai.net").replace(/\/+$/, "");
+    if (nai[1] === "account") {
+      const r = await fetch(ib + "/user/subscription", { headers: { authorization: "Bearer " + key }, signal: timeout(30000) });
+      if (!r.ok) return passThrough(r);
+      const d = await r.json().catch(() => ({}));
+      const s = d && d.trainingStepsLeft;
+      return json({
+        tier: d && Number.isInteger(d.tier) ? d.tier : null,
+        active: !(d && d.active === false),
+        anlas: s && typeof s === "object" ? (Number(s.fixedTrainingStepsLeft) || 0) + (Number(s.purchasedTrainingSteps) || 0) : null,
+      });
+    }
+    if (method !== "POST") return fail(405, "POST로만 부를 수 있어.");
+    if ((Number(req.headers.get("content-length")) || 0) > NAI_BODY_MAX) return fail(413, "그림 요청이 너무 커. 참조 그림을 더 작은 걸로 바꿔 줘.");
+    const gate = await store.gate("img");
+    if (!gate.ok) return fail(429, gate.msg);
+    const body = await req.arrayBuffer();
+    if (!body.byteLength || body.byteLength > NAI_BODY_MAX) return fail(413, "그림 요청이 너무 커. 참조 그림을 더 작은 걸로 바꿔 줘.");
+    const r = await fetch(ib + (nai[1] === "image" ? "/ai/generate-image" : "/ai/augment-image"), {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + key },
+      body,
+      signal: timeout(170000),
+    });
+    return passThrough(r);
+  }
+
+  // 만든 그림 보관 (세계별). 이름에 판 번호가 붙어 있어서(.3) 바뀌면 이름도 바뀐다.
+  if (path === "/api/img") {
+    const w = url.searchParams.get("w") || "",
+      k = url.searchParams.get("k") || "";
+    if (!/^[a-z0-9]{6,32}$/.test(w) || !/^[a-z0-9_]{1,40}(\.[0-9]{1,6})?$/.test(k)) return fail(400, "그림 이름이 이상해.");
+    if (method === "GET") {
+      const v = await store.imgGet(w, k);
+      if (!v) return fail(404, "그 그림을 찾지 못했어.");
+      return new Response(v.b, { headers: { "content-type": v.t, "cache-control": "private, max-age=31536000, immutable" } });
+    }
+    if (method === "PUT") {
+      const t = (req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!/^image\/(webp|png|jpeg)$/.test(t)) return fail(415, "그림 형식은 webp·png·jpeg만 돼.");
+      if ((Number(req.headers.get("content-length")) || 0) > IMG_MAX) return fail(413, "그림이 너무 커서 저장하지 못했어.");
+      const b = await req.arrayBuffer();
+      if (!b.byteLength || b.byteLength > IMG_MAX) return fail(413, "그림이 너무 커서 저장하지 못했어.");
+      const r = await store.imgPut(w, k, t, b);
+      return r.error ? fail(409, r.error) : json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await store.imgDel(w, k);
+      return json({ ok: true });
+    }
+    return fail(405, "그림은 GET·PUT·DELETE로만 다뤄.");
   }
 
   if (path === "/api/stories" && method === "GET") return json(await store.list(kindOf(url)));
@@ -200,16 +264,18 @@ export class Store extends DurableObject {
   async clearFail(ip) {
     await this.ctx.storage.delete("fail:" + ip);
   }
-  async gate() {
-    const now = Date.now();
-    const r = (await this.ctx.storage.get("rate:chat")) || { t: [], day: 0, dayStart: now };
+  async gate(kind = "chat") {
+    const now = Date.now(),
+      img = kind === "img",
+      key = img ? "rate:img" : "rate:chat";
+    const r = (await this.ctx.storage.get(key)) || { t: [], day: 0, dayStart: now };
     r.t = r.t.filter((x) => now - x < 600e3);
     if (now - r.dayStart > 864e5) (r.day = 0), (r.dayStart = now);
-    if (r.t.length >= CHAT_10MIN) return { ok: false, msg: "10분 동안 AI를 너무 많이 불렀어. 조금 쉬었다가 해 줘." };
-    if (r.day >= CHAT_DAY) return { ok: false, msg: "오늘 부를 수 있는 횟수를 다 썼어. 내일 다시 해 줘." };
+    if (r.t.length >= (img ? IMG_10MIN : CHAT_10MIN)) return { ok: false, msg: img ? "10분 동안 그림을 너무 많이 그렸어. 조금 쉬었다가 해 줘." : "10분 동안 AI를 너무 많이 불렀어. 조금 쉬었다가 해 줘." };
+    if (r.day >= (img ? IMG_DAY : CHAT_DAY)) return { ok: false, msg: img ? "오늘 그릴 수 있는 그림 수를 다 썼어. 내일 다시 해 줘." : "오늘 부를 수 있는 횟수를 다 썼어. 내일 다시 해 줘." };
     r.t.push(now);
     r.day++;
-    await this.ctx.storage.put("rate:chat", r);
+    await this.ctx.storage.put(key, r);
     return { ok: true };
   }
   async list(kind = "story") {
@@ -238,6 +304,25 @@ export class Store extends DurableObject {
     await this.ctx.storage.put(entries);
     if (old && old.chunks > n) await this.ctx.storage.delete(Array.from({ length: old.chunks - n }, (_, i) => `story:${id}:${n + i}`));
     return { ok: true, updated };
+  }
+  async imgGet(w, k) {
+    return (await this.ctx.storage.get("img:" + w + ":" + k)) || null;
+  }
+  async imgPut(w, k, t, b) {
+    const ik = "imgidx:" + w;
+    const idx = (await this.ctx.storage.get(ik)) || [];
+    if (!idx.includes(k)) {
+      if (idx.length >= IMG_PER_WORLD) return { error: `세계 하나에 그림은 ${IMG_PER_WORLD}장까지만 저장할 수 있어.` };
+      idx.push(k);
+    }
+    await this.ctx.storage.put({ ["img:" + w + ":" + k]: { t, b, at: Date.now() }, [ik]: idx });
+    return { ok: true };
+  }
+  async imgDel(w, k) {
+    const ik = "imgidx:" + w;
+    const idx = (await this.ctx.storage.get(ik)) || [];
+    await this.ctx.storage.delete("img:" + w + ":" + k);
+    if (idx.includes(k)) await this.ctx.storage.put(ik, idx.filter((x) => x !== k));
   }
   async remove(id) {
     const meta = await this.ctx.storage.get("meta:" + id);

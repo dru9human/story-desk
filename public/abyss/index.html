@@ -9,7 +9,7 @@
 <title>아비스-7의 여름</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../base.css">
-<link rel="stylesheet" href="game.css?v=2">
+<link rel="stylesheet" href="game.css?v=3">
 </head>
 <body>
 
@@ -36,6 +36,7 @@
     <div class="tbtns">
       <button id="bContinue" class="btn main" hidden>▶ 이어하기</button>
       <button id="bNewGame" class="btn">✦ 새 여름 시작</button>
+      <button id="bWorld" class="btn world">🌍 새 세계 만들기 <small>내 캐릭터로</small></button>
     </div>
     <div id="saveList" class="savelist"></div>
     <p class="hint">저장은 소설 책상 서버에 돼서, 폰에서 하다가 PC에서 이어 할 수 있어.</p>
@@ -64,6 +65,7 @@
     <div class="when" id="mWhen"></div>
     <div class="tools">
       <button id="mHelp" class="tb" title="하는 법">❓</button>
+      <button id="mAlbum" class="tb" title="앨범" hidden>🖼️</button>
       <button id="mMem" class="tb" title="기억 보기">📓<span class="lbl"> 기억</span></button>
       <button id="mSet" class="tb" title="설정">⚙️</button>
     </div>
@@ -109,8 +111,35 @@
     <div class="subbar">
       <button id="sRetry" class="mini" title="방금 대답 다시 받기">↻ 다시</button>
       <button id="sUndo" class="mini" title="방금 주고받은 걸 없던 일로">↶ 되돌리기</button>
+      <button id="sShot" class="mini" title="지금 이 장면을 그림으로" hidden>📸 그림</button>
       <span id="sLeft" class="left"></span>
     </div>
+  </div>
+</section>
+
+<!-- 🌍 나만의 세계 만들기 -->
+<section id="builder" class="screen" hidden>
+  <header class="top">
+    <button id="bBack" class="tb" title="처음 화면">◀<span class="lbl"> 처음으로</span></button>
+    <div class="when" id="bStepT">🌍 새 세계 만들기</div>
+    <div class="tools"><span id="bAnlas" class="anlas"></span></div>
+  </header>
+  <div class="bbody" id="bBody"></div>
+</section>
+
+<!-- 🎨 그림 만들기 -->
+<section id="gen" class="screen" hidden>
+  <header class="top">
+    <button id="gBack" class="tb" title="나가기">◀<span class="lbl"> 나가기</span></button>
+    <div class="when" id="gTitle">🎨 그림 만드는 중</div>
+    <div class="tools"><span id="gAnlas" class="anlas"></span></div>
+  </header>
+  <div class="gbody">
+    <div class="gbar"><i id="gBar"></i></div>
+    <p class="gnow" id="gNow"></p>
+    <div id="gList" class="glist"></div>
+    <p class="hint">그림을 누르면 크게 보거나 다시 만들 수 있어. 이 화면을 닫아도 나중에 저장을 열면 이어서 그려.</p>
+    <div class="gbtns"><button id="gStop" class="btn ghost">⏸ 멈추기</button><button id="gGo" class="btn main" disabled>▶ 게임 시작</button></div>
   </div>
 </section>
 
@@ -120,7 +149,9 @@
 </section>
 
 <script src="../kit.js"></script>
-<script src="data.js?v=2"></script>
-<script src="game.js?v=2"></script>
+<script src="../vendor/fflate.js"></script>
+<script src="data.js?v=3"></script>
+<script src="world.js?v=3"></script>
+<script src="game.js?v=3"></script>
 </body>
 </html>
