@@ -28,7 +28,9 @@
   };
   const DEF_MODEL = 'nai-diffusion-4-5-full';
   const UC = 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page';
-  const NEG_PERSON = 'text, watermark, signature, speech bubble';
+  // 아이처럼 보이는 그림을 막는 빼기 태그 (등장인물은 모두 성인) — 지우지 말 것
+  const NEG_MINOR = 'child, young, loli, shota';
+  const NEG_PERSON = NEG_MINOR + ', text, watermark, signature, speech bubble';
   // 특별 장면이 만화 칸(4컷 같은)으로 나뉘지 않게
   const NEG_PANELS = 'comic, 4koma, multiple panels, panel layout, split screen, collage';
   const NEG_NOBODY = '1girl, 1boy, solo, person, people, character, anthro, furry, animal, text, watermark, signature';
@@ -1216,11 +1218,13 @@
     const portrait = j.orient === 'portrait';
     const [w, h] = portrait ? PORTRAIT : LAND;
     // 칸 나누는 태그·어린 모습 태그는 빼고, 전용 태그가 있으면 그 사람 태그 앞에 꼭 붙임
+    // 장면 속 인물마다 'adult'를 꼭 넣음 (성별 태그 바로 뒤)
+    const adultIn = (a) => { if (!a.length) return ''; const g = a.filter((x) => GENDER_RE.test(x)); return dedupe(g.concat(['adult'], a.filter((x) => !GENDER_RE.test(x) && x.toLowerCase() !== 'adult'))).join(', '); };
     const fix = (who, grok) => {
       const t = safeTags(grok);
-      if (!who || !who.own_tags || !who.tags) return t.join(', ');
+      if (!who || !who.own_tags || !who.tags) return adultIn(t);
       const g = who.gender || t.find((x) => GENDER_RE.test(x)) || '';
-      return dedupe([g, ...tagList(who.tags), ...t.filter((x) => !GENDER_RE.test(x))].filter(Boolean)).join(', ');
+      return adultIn(dedupe([g, ...tagList(who.tags), ...t.filter((x) => !GENDER_RE.test(x))].filter(Boolean)));
     };
     const base = safeTags(j.base).join(', ');
     const partner = fix(o.partner, j.partner), mine = j.both ? fix(o.me, j.me) : '';
