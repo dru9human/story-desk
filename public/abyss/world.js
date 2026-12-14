@@ -842,7 +842,7 @@
         '<label class="fl">그림 태그 ' + TAG_HINT + '<input data-f="utags" maxlength="400" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(c.utags || '') + '" placeholder="예: 1girl, fox girl, orange hair, round glasses"></label>' +
         '<label class="fl">성격·말투 *<textarea data-f="sheet" rows="3" maxlength="1200" placeholder="예: 무뚝뚝하지만 속은 다정함. 짧은 반말에 말끝을 흐림. 따뜻한 차를 좋아함.">' + esc(c.sheet) + '</textarea></label>' +
         '<label class="fl">나와의 관계<input data-f="rel" maxlength="200" value="' + esc(c.rel) + '" placeholder="예: 옆집 사는 소꿉친구"></label>' +
-        '<label class="fl">나를 부르는 말<input data-f="call" maxlength="30" value="' + esc(c.call) + '" placeholder="비우면 내 이름"></label></div></div></div>');
+        '<label class="fl">나를 부르는 말 <small>길게 써도 돼 (예: 평소엔 형, 둘만 있을 땐 이름으로)</small><textarea data-f="call" rows="2" placeholder="비우면 내 이름">' + esc(c.call) + '</textarea></label></div></div></div>');
     });
     html.push((dr.chars.length < MAX_CHARS ? '<button type="button" id="cAdd" class="btn ghost">＋ 인물 추가</button>' : '') + '</div>');
     html.push('<p class="hint">그림이 있는 인물 중 하나를 <b>그림체 기준</b>으로 고르면, 장소 그림과 다른 인물도 그 그림체로 그려. 레퍼런스 그림은 노벨AI로 넘어가니까, 밖에 올리기 싫은 캐릭터는 그림 없이 생김새 글만 써도 돼.</p>');
