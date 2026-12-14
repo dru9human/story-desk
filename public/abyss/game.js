@@ -672,6 +672,7 @@
     useWorld(null);
     screen('title');
     $('#bWorld').innerHTML = window.WORLD && window.WORLD.hasDraft() ? '🌍 세계 이어서 만들기' : '🌍 새 세계 만들기 <small>내 캐릭터로</small>';
+    if (window.WORLD && window.WORLD.hasDraft() && pass) window.WORLD.syncDraft();
     if (window.WORLD && !window.WORLD.hasDraft() && pass) window.WORLD.remoteDraft().then((d) => { if (d && !$('#title').hidden) $('#bWorld').innerHTML = '🌍 세계 이어서 만들기 <small>다른 기기에서 쓰던 것</small>'; });
     $('#tFaces').innerHTML = D.LI.map((c) => '<figure><img src="' + img(c + '_h') + '" alt=""><figcaption>' + C(c).n + '<small>' + C(c).sp + ' · ' + C(c).role + '</small></figcaption></figure>').join('');
     $('#saveList').innerHTML = '<p class="dim">저장 목록 불러오는 중…</p>';

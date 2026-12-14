@@ -824,6 +824,15 @@
       return d && d.wid && Array.isArray(d.chars) && (d.text || d.chars.some((c) => c.n)) ? d : null;
     } catch (e) { return null; }
   }
+  // 이 기기 초안이 서버 것보다 새것이면 올려 둠 (처음 화면에서 불러서, 세계 만들기를 안 열어도 다른 기기에서 이어 쓰게)
+  async function syncDraft() {
+    const local = K.loadJSON(DRAFT_KEY, null);
+    if (!local || !local.wid || !Array.isArray(local.chars) || !(local.text || local.chars.some((c) => c.n))) return;
+    const d = await remoteDraft();
+    if (d && (d.updated || 0) >= (local.updated || 0)) return;
+    if (!local.updated) { local.updated = Date.now(); K.saveJSON(DRAFT_KEY, local); }
+    A().call('/api/story?id=' + DRAFT_ID + '&kind=draft', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-title': encodeURIComponent('세계 만들기 초안'), 'x-updated': String(local.updated) }, body: JSON.stringify(local) }).catch(() => { });
+  }
   function dropRemoteDraft() { clearTimeout(drRemote); A().call('/api/story?id=' + DRAFT_ID, { method: 'DELETE' }).catch(() => { }); }
   function hasDraft() { const d = K.loadJSON(DRAFT_KEY, null); return !!(d && d.wid && (d.text || (d.chars || []).some((c) => c.n))); }
   function openBuilder(fresh) {
@@ -835,7 +844,11 @@
     anlas('#bAnlas');
     // 다른 기기에서 더 나중에 쓴 초안이 서버에 있으면 그걸로
     if (!fresh) remoteDraft().then((d) => {
-      if (!d || (d.updated || 0) <= (dr.updated || 0) || $('#builder').hidden) return;
+      if (!d || (d.updated || 0) <= (dr.updated || 0) || $('#builder').hidden) {
+        // 이 기기 것이 더 새것이면 서버에 올려 둠
+        if ((dr.text || dr.chars.some((c) => c.n)) && (!d || (dr.updated || 0) > (d.updated || 0) || !dr.updated)) { dr.updated = dr.updated || Date.now(); K.saveJSON(DRAFT_KEY, dr); pushDraft(); }
+        return;
+      }
       dr = d;
       dr.events = eventsOf(dr);
       K.saveJSON(DRAFT_KEY, dr);
@@ -1325,7 +1338,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
   window.WORLD = {
-    openBuilder, hasDraft, remoteDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, putRef, manage, resume, stop, fillMissing, busy: busyGen,
+    openBuilder, hasDraft, remoteDraft, syncDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, putRef, manage, resume, stop, fillMissing, busy: busyGen,
     makeScene, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
     // 테스트용
     _t: { cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
