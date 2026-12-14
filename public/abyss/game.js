@@ -334,7 +334,7 @@
       '행동: (' + n + '의 행동·표정·분위기를 3인칭으로 ' + (lenOf() === LEN.short ? '짧게' : '한두 문장으로 생생하게') + '. 없으면 이 줄은 빼)',
       '대사: (' + n + iga(n).slice(n.length) + ' 하는 말. 따옴표 없이)',
       '(행동:과 대사:는 필요하면 번갈아 여러 번 써도 돼. 합쳐서 ' + lenOf().lines + '줄 안으로)',
-      '호감도: ' + (mode === 'greet' ? '0 (인사 차례라 0으로 써)' : '(이번 ' + ME() + '의 말·행동에 대한 ' + n + '의 마음 변화. -5~+5 정수와 괄호 속 짧은 이유. 예: +1 (같이 웃어 줘서))'),
+      '호감도: ' + (mode === 'greet' ? '0 (인사 차례라 0으로 써)' : mode === 'cont' ? '0 (이야기만 이어 가는 차례라 0으로 써)' : '(이번 ' + ME() + '의 말·행동에 대한 ' + n + '의 마음 변화. -5~+5 정수와 괄호 속 짧은 이유. 예: +1 (같이 웃어 줘서))'),
       '추천: (' + iga(ME()) + ' 할 말이나 행동 3개를 한 줄에 | 로 나눠서. 행동은 *' + josa(n, '을', '를') + ' 꼭 안아 준다*처럼 별표로. ' + n + '의 입장으로 쓰지 마. 각각 25자 안, 서로 다르게)',
       "고정: (새로 생긴 약속·고백·첫 경험·중요한 비밀이 있을 때만 한 줄로. 없으면 '없음')",
       "소문: (" + D.HOME + " 사람들이 알 만한 눈에 띄는 일이 있을 때만 한 줄로. 없으면 '없음')",
@@ -369,6 +369,7 @@
     if (mode === 'greet') task = G.meet && G.meet.place === 'room' ? n + iga(n).slice(n.length) + ' ' + ME() + '의 방에 막 찾아왔어. 찾아온 이유를 자연스럽게 말하며 먼저 말을 걸어.' : iga(ME()) + ' 방금 ' + P.n + '에 왔어. ' + n + iga(n).slice(n.length) + ' ' + josa(ME(), '을', '를') + ' 알아보고 지금 하던 일과 기분에 맞게 먼저 반응해.';
     else if (mode === 'confess') task = iga(ME()) + ' 방금 ' + n + '에게 진심으로 고백했어. ' + (extra.ok ? n + eunneun(n).slice(n.length) + ' 이 고백을 받아들여. 오랫동안 쌓인 마음이 터지는 순간처럼, 설레고 따뜻하게. 결과는 바꾸지 마.' : n + eunneun(n).slice(n.length) + ' 아직 마음의 준비가 안 돼서 이번 고백은 정중하게 미뤄. ' + iga(ME()) + ' 싫은 건 아니라는 게 느껴지게, 하지만 분명히. 결과는 바꾸지 마.') + ' 고정: 줄에 이 고백을 꼭 적어.';
     else if (mode === 'last') task = iga(ME()) + ' 방금 한 말·행동에 반응하되, 이제 ' + n + iga(n).slice(n.length) + ' 가 봐야 할 시간이야. 아쉬움을 담아 자연스럽게 대화를 마무리해. 끝: 예.';
+    else if (mode === 'cont') task = eunneun(ME()) + ' 이번 차례엔 아무 말도 하지 않고 가만히 있어. 이야기를 이어서 진행해: ' + n + '의 행동·말과 주변 상황을 나레이션으로 한 걸음 더 펼쳐 줘(새 화제, 작은 사건, 분위기 변화 같은 것). 앞에서 한 말·행동은 되풀이하지 마. ' + ME() + '의 대사·행동은 지어내지 마.';
     else task = iga(ME()) + ' 방금 한 말·행동에 이어서 ' + josa(n, '으로서', '로서') + ' 반응해.';
     const tail = '[이번 차례]\n' + task + '\n\n' + outFmt(cid, mode);
     return finish(cid, blocks, tail, SYS(cid));
@@ -874,6 +875,14 @@
     const list = m && !m.ended && !busy ? m.sugg || [] : [];
     $('#sChips').innerHTML = list.map((s, i) => '<button class="chip" data-s="' + i + '">' + fmtMe(s) + '</button>').join('');
   }
+  // 입력칸이 비었을 때 '▶ 이어서'로 이야기를 진행할 수 있는지 (연애 상대와 대화 중, 고백 쓰는 중이 아닐 때)
+  const canCont = () => !!(G && G.meet && !G.meet.x && !G.meet.ended && !confessMode);
+  function sendLabel() {
+    if (busy) return;
+    const empty = !$('#sInput').value.trim();
+    $('#sSend').textContent = empty && canCont() ? '▶ 이어서' : '보내기';
+    $('#sSend').title = empty && canCont() ? '말 없이 이야기를 이어서 진행해' : '';
+  }
   function renderInput() {
     const m = G.meet;
     const done = !m || m.ended;
@@ -881,12 +890,13 @@
     $('#sInput').disabled = done || busy;
     $('#sAct').disabled = done || busy;
     $('#sSend').textContent = busy ? '멈추기' : '보내기';
+    sendLabel();
     $('#sSend').classList.toggle('stop', busy);
     $('#sSend').disabled = done && !busy;
     $('#sRetry').disabled = busy || !m || !m.turns.length;
     $('#sUndo').disabled = busy || !m || !m.turns.some((t) => t.mode !== 'greet');
     $('#sLeft').innerHTML = done ? '<b class="gold-t">대화 끝! 위의 🚪를 눌러 줘</b>' : (m && m.x ? '남은 수다 <b>' + left + '</b>번 · 시간 안 흘러' : '남은 대화 <b>' + left + '</b>번' + (m && m.gain ? ' · 이번에 ❤️ ' + (m.gain > 0 ? '+' : '') + m.gain : ''));
-    $('#sInput').placeholder = confessMode ? '💌 고백할 말을 써 줘 (진심을 담아서)' : actMode ? '🎭 행동을 써 줘 (예: 머리를 쓰다듬는다)' : '하고 싶은 말을 써 줘';
+    $('#sInput').placeholder = confessMode ? '💌 고백할 말을 써 줘 (진심을 담아서)' : actMode ? '🎭 행동을 써 줘 (예: 머리를 쓰다듬는다)' : (canCont() ? '하고 싶은 말 · 비우면 이어서 진행' : '하고 싶은 말을 써 줘');
     $('#sAct').setAttribute('aria-pressed', actMode ? 'true' : 'false');
     $('#sAct').classList.toggle('on', actMode);
     $('#scene').classList.toggle('confess', confessMode);
@@ -933,7 +943,7 @@
     const m = G.meet, cid = m.cid, r = R(cid), c = C(cid);
     const rec = { mode, input: input || '', logLen: r.log.length, aff: r.aff, gain: m.gain, dayGain: G.gainDay[cid] || 0, pins: r.pins.length, rumors: G.rumors.length, talk: m.talk, sugg: m.sugg, mood: m.mood, lover: G.lover, cool: r.cool, scenes: m.scenes || 0 };
     let ok = false, confessOk = false;
-    if (mode !== 'greet') {
+    if (mode !== 'greet' && mode !== 'cont') {
       r.log.push({ r: 'me', t: input });
       m.talk++;
       if (mode === 'say' && m.talk >= (m.x ? D.XTALK_MAX : D.TALK_MAX)) mode = 'last';
@@ -950,7 +960,7 @@
       p.parts.forEach((x) => r.log.push(x));
       setMood(p.mood);
       // 호감도 (만남당·하루당 오를 수 있는 양이 정해져 있어)
-      let d = mode === 'greet' || m.x ? 0 : p.delta;
+      let d = mode === 'greet' || mode === 'cont' || m.x ? 0 : p.delta;
       if (mode === 'confess') d = confessOk ? Math.max(d, 3) : -5;
       // 연인이면 스킨십 행동으로는 호감도가 안 깎임 (AI가 깎아도 0으로)
       if (d < 0 && (r.lover || r.aff >= loveAff()) && mode === 'say' && isSkin(input)) d = 0;
@@ -961,7 +971,7 @@
         G.gainDay[cid] = (G.gainDay[cid] || 0) + d;
         r.log.push({ r: 'note', k: d > 0 ? 'up' : 'down', t: (d > 0 ? '❤️ +' + d : '💔 ' + d) + (p.why ? ' · ' + p.why : '') });
         fx(d > 0 ? '❤️ +' + d : '💔 ' + d, d > 0 ? 'up' : 'down');
-      } else if (!m.x && mode !== 'greet' && p.delta > 0) {
+      } else if (!m.x && mode !== 'greet' && mode !== 'cont' && p.delta > 0) {
         r.log.push({ r: 'note', k: 'cap', t: '❤️ 오늘은 마음이 더 오르지 않아 (만남당 +' + D.GAIN_MEET + ', 하루 +' + D.GAIN_DAY + '까지)' });
       }
       if (p.pin && addPin(cid, p.pin, true)) r.log.push({ r: 'note', k: 'pin', t: '📌 기억했어: ' + p.pin });
@@ -1012,7 +1022,11 @@
     const m = G.meet;
     if (!m || m.ended) return;
     let t = (text != null ? text : $('#sInput').value).trim();
-    if (!t) { $('#sInput').focus(); return; }
+    if (!t) {
+      if (canCont()) return turn('cont');
+      $('#sInput').focus();
+      return;
+    }
     if (t.length > 600) t = t.slice(0, 600);
     if (text == null) { $('#sInput').value = ''; autoGrow(); }
     if (confessMode) return turn('confess', t);
@@ -1580,6 +1594,7 @@
     const box = K.modal('<h2>❓ 하는 법</h2><ul class="help">' +
       '<li><b>하루는 아침·낮·밤 세 번.</b> 장소로 가거나 사람을 찾아가서 이야기하면 그 시간이 지나가. 🛏️ 내 방에서 쉬어도 시간이 지나.</li>' +
       '<li><b>말은 자유롭게.</b> 🎭를 켜면 행동(*별표*)으로 들어가. 노란 추천 대답을 눌러도 돼.</li>' +
+      '<li><b>입력칸을 비우고 ▶ 이어서</b>를 누르면 말 없이 이야기가 이어져. 대화 횟수는 안 줄고, 호감도도 안 변해.</li>' +
       '<li><b>한 번 만나면 10번까지</b> 말할 수 있어. 호감도는 한 번 만날 때 +' + D.GAIN_MEET + ', 하루에 +' + D.GAIN_DAY + '까지만 올라. 사흘 넘게 안 만나면 조금씩 식어. 호감도는 100을 넘어서도 오르고, ' + loveAff() + '부터는 고백 전이어도 연인처럼 대해 줘.</li>' +
       (D.XLI.length ? '<li><b>💬 ' + esc(D.HOME) + ' 사람들</b>(' + D.XLI.map((c) => esc(C(c).n)).join('·') + ')' + josa(C(D.XLI[D.XLI.length - 1]).n, '이랑', '랑').slice(C(D.XLI[D.XLI.length - 1]).n.length) + ' 수다 떨면 좋아하는 것·소문 같은 힌트를 들을 수 있어. 시간은 안 흐르고, 한 시간대에 한 번씩.</li>' : '') +
       '<li><b>💌 고백</b>은 ❤️ 70(썸)부터 할 수 있지만 ' + D.CONFESS_OK + '는 넘어야 받아 줘 (' + esc(D.FEST.short) + ' 밤엔 ' + (D.CONFESS_OK - 5) + '). 실패하면 ' + D.CONFESS_COOL + '일 동안 다시 못 해.</li>' +
@@ -1644,7 +1659,7 @@
     $('#sForm').onsubmit = (e) => { e.preventDefault(); send(); };
     const inp = $('#sInput');
     inp.setAttribute('enterkeyhint', 'send');
-    inp.oninput = autoGrow;
+    inp.oninput = () => { autoGrow(); sendLabel(); };
     inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
     $('#sChips').onclick = (e) => { const b = e.target.closest('[data-s]'); if (b && G.meet) send(G.meet.sugg[+b.dataset.s]); };
     $('#sLog').onclick = (e) => {
