@@ -325,3 +325,13 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .ath { background: none; border: 1px solid rgba(255, 220, 150, .35); border-radius: 12px; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .ath img { width: 100%; aspect-ratio: 3/2; object-fit: cover; background: #0e2a4b; }
 .ath small { font-size: 11.5px; color: #ffe9b0; padding: 4px 6px; text-align: left; }
+/* 📝 프롬프트 보기 · 🔄 다시 그리기 */
+.prv { margin: 6px 0; font-size: 13px; }
+.prv summary { cursor: pointer; color: #ffe9b0; }
+.prv dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; }
+.prv dt { color: #9fc3e3; }
+.prv dd { margin: 0; color: #e6f2ff; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.redraw { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.redraw textarea { width: 100%; resize: vertical; font-size: 14.5px; }
+.redraw .btn { align-self: flex-start; }
+.gbig.pic img { max-height: 50vh; }

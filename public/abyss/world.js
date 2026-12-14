@@ -467,6 +467,7 @@
     '- caption: a short Korean caption for the photo album (at most 20 characters), e.g. "관측창에서 첫 키스".',
     '- negative: extra things to avoid for this picture, or "".',
     '- All prompt fields are comma-separated English tags.',
+    '- If "redraw" is given, the player wants this picture drawn again: follow redraw.request exactly, even when it means showing both characters (then set "both": true and write "me") or another camera. Keep the parts of redraw.previous_prompt that the request does not change.',
   ].join('\n');
 
   /* ───────── 세계 정리 (노벨AI 글 AI) ───────── */
@@ -1135,6 +1136,7 @@
       world: oneLine(o.world, 700), furry: !!o.furry, time_of_day: o.time || '', place: o.place || {},
       partner: o.partner || {}, me: o.me || {}, relationship: o.stage || '', recent_dialogue: (o.recent || []).slice(-14), moment: o.note || '(지금 이 순간을 그림으로)',
     };
+    if (o.ask) info.redraw = { request: String(o.ask).slice(0, 400), previous_prompt: o.prev || null };
     const j = await pjson(SCENE_SYS, JSON.stringify(info, null, 1), { tok: 1500, temp: 0.6, signal: o.signal });
     const portrait = j.orient === 'portrait';
     const [w, h] = portrait ? PORTRAIT : LAND;
@@ -1142,12 +1144,15 @@
     const chars = mine ? [{ caption: partner, x: 0.7, y: 0.5 }, { caption: mine, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }] : [];
     const prompt = join(o.furry ? 'fur dataset' : '', cleanTags(j.base) || 'pov, close-up');
     const model = NMODEL[o.model] ? o.model : DEF_MODEL;
-    const refs = o.ref ? [{ b64: await refB64(o.ref, model, o.refTag || ''), type: 'character&style' }] : [];
+    const strength = o.strength == null ? 1 : Math.max(0.3, Math.min(1, +o.strength || 1));
+    const refs = o.ref ? [{ b64: await refB64(o.ref, model, o.refTag || ''), type: 'character&style', strength }] : [];
     // 특별 장면은 정밀 참조 한 장(상대만) → 한 장에 5 Anlas. 크기는 노벨AI 보통 크기라 그 밖의 비용은 없어
     const blob = await naiLock(() => naiGen({ model, prompt, neg: join(NEG_PERSON, cleanTags(j.negative)), w, h, chars, refs }, o.signal));
     const k = 'sc_' + Date.now().toString(36);
     await put(o.w, k, blob.size <= 1_650_000 ? blob : await shrink(blob, 1216, false));
-    return { k, cap: String(j.caption || '').replace(/\s+/g, ' ').trim().slice(0, 30), portrait };
+    // 그록이 쓴 프롬프트도 같이 돌려줌 (그림 창에서 보여 주고, 다시 그릴 때 바탕으로 씀)
+    const pr = { orient: portrait ? 'portrait' : 'landscape', both: !!mine, base: cleanTags(j.base), partner, me: mine, negative: cleanTags(j.negative), strength };
+    return { k, cap: String(j.caption || '').replace(/\s+/g, ' ').trim().slice(0, 30), portrait, pr };
   }
 
   /* ───────── 시작 ───────── */
