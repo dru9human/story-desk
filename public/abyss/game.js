@@ -1067,6 +1067,12 @@
   let sceneBusy = 0;
   function sceneOn() { return !!(window.WORLD && G && G.ai && G.ai.scenes !== false && pass); }
   const sceneStore = (g) => (g.world ? g.world.id : g.id);
+  async function meRefFor(g) {
+    try {
+      if (g.world) return g.world.me.ref ? { blob: await window.WORLD.artBlob(g.world.id, g.world.me.ref), tag: 'me:' + g.world.me.ref } : null;
+      return g.ai.meRef ? { blob: await window.WORLD.artBlob(g.id, g.ai.meRef), tag: 'me:' + g.ai.meRef } : null;
+    } catch (e) { return null; }
+  }
   async function refFor(g, cid) {
     if (g.world) {
       const c = g.world.chars.find((x) => x.id === cid);
@@ -1107,8 +1113,9 @@
     const pid = (ent && ent.place) || (extra && extra.place) || 'room';
     const P = D.places[pid] || D.places.room;
     const wc = g.world && g.world.chars.find((x) => x.id === cid);
-    const ref = await refFor(g, cid);
+    const ref = await refFor(g, cid), mref = await meRefFor(g);
     return window.WORLD.makeScene(Object.assign({
+      meRef: mref && mref.blob, meRefTag: mref && mref.tag,
       w: sceneStore(g), model: g.world ? g.world.model : (g.ai.imgModel || ''), furry: g.world ? g.world.furry : true,
       ref: ref && ref.blob, refTag: ref && ref.tag,
       world: D.WORLD, time: D.SLOTS[ent ? ent.slot : (extra && extra.slot) || 0] || '', place: { name: P.n, about: P.d, tags: placeTags(g, pid) },
@@ -1121,7 +1128,7 @@
   function meLook(g) {
     const own = String((g.ai && g.ai.meLook) || '').trim();
     return {
-      name: ME(),
+      name: ME(), has_reference_picture: !!(g.world ? g.world.me.ref : g.ai.meRef),
       gender: own ? '' : g.world ? g.world.me.gender || '' : '',
       tags: own ? '' : g.world ? g.world.me.tags || '' : '',
       look: own || (g.world ? g.world.me.look : '') || (D.ME && D.ME.look) || '',
@@ -1206,8 +1213,8 @@
     const row = (t, v) => (v ? '<dt>' + t + '</dt><dd>' + esc(v) + '</dd>' : '');
     const box = K.modal('<div class="gbig wide pic"><img src="' + (u || window.WORLD.BLANK) + '" alt=""></div>' + (rec.cap ? '<p class="mtext">📸 ' + esc(rec.cap) + '</p>' : '') +
       (pr ? '<details class="prv"><summary>📝 그록이 쓴 프롬프트</summary><dl>' +
-        row('구도', (pr.orient === 'portrait' ? '세로' : '가로') + ' · ' + (pr.both ? '둘 다 나옴' : '상대만 (1인칭)')) +
-        (rec.ask ? row('내 요청', rec.ask) : '') + row('배경·동작', pr.base) + row(C(rec.cid) ? C(rec.cid).n : '상대', pr.partner) + row(ME(), pr.me) + row('빼기', pr.negative) +
+        row('구도', (pr.orient === 'portrait' ? '세로' : '가로') + ' · ' + (pr.both ? '둘 다 나옴' : '상대만') + ' · 참조 ' + (pr.refs || 1) + '장 · 세기 ' + (+(pr.strength || 1)).toFixed(2)) +
+        (rec.ask ? row('내 요청', rec.ask) : '') + row('배경·동작', pr.base) + row(C(rec.cid) ? C(rec.cid).n : '상대', pr.partner) + row((C(rec.cid) ? C(rec.cid).n : '상대') + ' 빼기', pr.partnerNeg) + row(ME(), pr.me) + row(ME() + ' 빼기', pr.meNeg) + row('빼기', pr.negative) +
         '</dl></details>' : '<p class="dim small">이 그림은 프롬프트 기록이 없어 (기능이 생기기 전 그림).</p>') +
       (C(rec.cid) ? '<div class="redraw"><textarea id="rdAsk" rows="2" maxlength="300" placeholder="어떻게 다시 그릴까? 예: 내가 ' + esc(josa(C(rec.cid).n, '을', '를')) + ' 밀어서 넘어뜨리는 장면"></textarea>' +
         '<label class="rng">참조 세기 <b id="rdStv">' + (pr && pr.strength ? (+pr.strength).toFixed(2) : '0.60') + '</b><input id="rdSt" type="range" min="0.3" max="1" step="0.05" value="' + (pr && pr.strength ? pr.strength : 0.6) + '"><small>낮을수록 자세·구도가 자유롭고, 높을수록 ' + esc(C(rec.cid).n) + ' 얼굴을 더 닮아</small></label>' +
@@ -1421,6 +1428,8 @@
       '<label class="line">그록 모델 <input id="setGrok" placeholder="비우면 자동" value="' + esc(a.grok || '') + '" spellcheck="false"></label>' +
       '<label class="line">내 생김새 <input id="setMe" maxlength="200" placeholder="' + esc((G.world ? G.world.me.look : '') || '예: 회색 상어 수인 남자, 흰 배, 노란 우비') + '" value="' + esc(a.meLook || '') + '"></label>' +
       '<p class="hint">특별 장면에 ' + esc(ME()) + '도 나올 때 이대로 그려. 비우면 ' + (G.world ? '세계를 만들 때 적은 생김새로' : '기본(상어 수인)으로') + ' 그려.</p>' +
+      '<div class="meref"><div class="refpic small" id="setMeRefPic"><span>🖼️</span></div><div><b>내 그림</b><p class="hint">넣어 두면 둘 다 나오는 장면을 상대 그림 + 내 그림 두 장으로 그려 (한 장에 10 Anlas). 없으면 내 모습은 글로만 그려 (5 Anlas).</p>' +
+      '<div class="mbtns left"><label class="btn ghost small">' + ((G.world ? G.world.me.ref : a.meRef) ? '바꾸기' : '내 그림 넣기') + '<input type="file" accept="image/*" id="setMeRef" hidden></label>' + ((G.world ? G.world.me.ref : a.meRef) ? '<button class="btn ghost small" id="setMeRefDel">빼기</button>' : '') + '</div></div></div>' +
       '<p class="hint">' + (provs.includes('grok') ? '✍️ 그림 프롬프트는 그록이 써.' : '그록 키(XAI_KEY)가 없어서 그림 프롬프트는 노벨AI 글 AI가 대신 써.') + '</p>' +
       (G.world ? '<h3>🌍 이 세계</h3><div class="mbtns left"><button class="btn ghost" id="setArt">🎨 그림 보기·다시 만들기</button></div>' : '') +
       '<h3>💾 저장</h3><div class="mbtns left"><button class="btn ghost" id="setExport">백업 파일로 내보내기</button><label class="btn ghost">백업 파일 불러오기<input id="setImport" type="file" accept=".json,application/json" hidden></label></div>' +
@@ -1434,6 +1443,25 @@
     box.querySelector('#setScene').onchange = (e) => { a.scenes = e.target.checked; touch(); if (G.meet) renderInput(); };
     box.querySelector('#setGrok').onchange = (e) => { a.grok = e.target.value.trim(); touch(); };
     box.querySelector('#setMe').onchange = (e) => { a.meLook = e.target.value.trim(); touch(); };
+    // 내 그림 미리보기·넣기·빼기
+    const meW = G.world ? G.world.id : G.id, meK = G.world ? G.world.me.ref : a.meRef;
+    if (meK) window.WORLD.ensure(meW, meK).then((u) => { const pic = box.querySelector('#setMeRefPic'); if (pic) pic.innerHTML = '<img src="' + u + '" alt="">'; }).catch(() => { });
+    box.querySelector('#setMeRef').onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      try {
+        K.toast('🖼️ 내 그림 올리는 중…', '', 1500);
+        const k = await window.WORLD.putRef(meW, 'ref_me', f);
+        if (G.world) G.world.me.ref = k; else a.meRef = k;
+        touch();
+        K.closeModal();
+        settingsModal();
+        K.toast('🖼️ 내 그림을 넣었어', 'good', 1800);
+      } catch (err) { K.toast(esc(err.message || String(err)), 'bad', 4000); }
+    };
+    const mdel = box.querySelector('#setMeRefDel');
+    if (mdel) mdel.onclick = () => { if (G.world) G.world.me.ref = ''; else a.meRef = ''; touch(); K.closeModal(); settingsModal(); };
     if (box.querySelector('#setArt')) box.querySelector('#setArt').onclick = () => { K.closeModal(); flush(); window.WORLD.manage(G.world); };
     box.querySelector('#setBudget').onclick = () => { BUDGET = 20000; try { localStorage.removeItem('ab_budget'); } catch (e) { } K.toast('기억 공간을 20,000자로 되돌렸어', '', 2000); };
     box.querySelector('#setExport').onclick = () => {

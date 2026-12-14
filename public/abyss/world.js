@@ -75,6 +75,14 @@
     pending.set(id, p);
     return p;
   }
+  // 레퍼런스 그림 올리기 (긴 쪽 1536까지 줄여서) → 저장한 이름
+  async function putRef(w, name, file) {
+    if (!/^image\//.test(file.type || '') && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || '')) throw new Error('그림 파일만 넣을 수 있어.');
+    const blob = await shrink(file, 1536, true);
+    const k = name + '.' + (Date.now() % 1000000);
+    await put(w, k, blob);
+    return k;
+  }
   // 그림 주소가 망가졌을 때 처음부터 다시 받기
   async function reload(w, k) {
     const id = w + '/' + k, u = urls.get(id);
@@ -255,7 +263,7 @@
   function naiBody(o) {
     const info = NMODEL[o.model] || NMODEL[DEF_MODEL], modern = variant !== 'compat';
     const base = join(o.prompt, info.q), negative = join(UC, o.neg);
-    const cs = (o.chars || []).filter((x) => x && x.caption).map((x) => ({ caption: x.caption, center: { x: x.x == null ? 0.5 : x.x, y: x.y == null ? 0.5 : x.y } }));
+    const cs = (o.chars || []).filter((x) => x && x.caption).map((x) => ({ caption: x.caption, uc: x.uc || '', center: { x: x.x == null ? 0.5 : x.x, y: x.y == null ? 0.5 : x.y } }));
     const useCoords = cs.length > 1;
     const seed = o.seed == null ? (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) : o.seed;
     const parameters = {
@@ -263,10 +271,10 @@
       dynamic_thresholding: false, controlnet_strength: 1, legacy: false, add_original_image: true, cfg_rescale: 0, noise_schedule: 'karras',
       legacy_v3_extend: false, skip_cfg_above_sigma: null, use_coords: useCoords, legacy_uc: false,
       ...(modern
-        ? { normalize_reference_strength_multiple: true, inpaintImg2ImgStrength: 1, deliberate_euler_ancestral_bug: false, prefer_brownian: true, image_format: 'webp', characterPrompts: cs.map((x) => ({ prompt: x.caption, uc: '', center: x.center, enabled: true })) }
+        ? { normalize_reference_strength_multiple: true, inpaintImg2ImgStrength: 1, deliberate_euler_ancestral_bug: false, prefer_brownian: true, image_format: 'webp', characterPrompts: cs.map((x) => ({ prompt: x.caption, uc: x.uc, center: x.center, enabled: true })) }
         : { ucPreset: 0, qualityToggle: true }),
       v4_prompt: { caption: { base_caption: base, char_captions: cs.map((x) => ({ char_caption: x.caption, centers: [x.center] })) }, use_coords: useCoords, use_order: true },
-      v4_negative_prompt: { caption: { base_caption: negative, char_captions: cs.map((x) => ({ char_caption: '', centers: [x.center] })) }, legacy_uc: false },
+      v4_negative_prompt: { caption: { base_caption: negative, char_captions: cs.map((x) => ({ char_caption: x.uc, centers: [x.center] })) }, legacy_uc: false },
       negative_prompt: negative,
     };
     const refs = (o.refs || []).filter((x) => x && x.b64);
@@ -455,10 +463,11 @@
 
   const SCENE_SYS = [
     'You direct ONE illustration of a special moment in a dating-sim game, written as a NovelAI Diffusion prompt. Return ONLY one JSON object:',
-    '{"orient":"landscape","both":false,"base":"","partner":"","me":"","negative":"","caption":""}',
+    '{"orient":"landscape","both":false,"base":"","partner":"","me":"","partner_negative":"","me_negative":"","negative":"","caption":""}',
     '- Read the recent dialogue and the moment, and draw exactly what is happening right now, in this place and time of day.',
     '- Draw it as a third-person illustration, like a comic panel. When the moment involves both of them (pushing, hugging, kissing, holding hands, carrying, leaning on each other ...), show both: set "both": true and write "me". When the partner is alone in the moment (blushing at a word, laughing ...), show only the partner. Use a first-person POV ("pov") only when redraw.request asks for it.',
-    '- Only the partner gets a reference picture; the player is drawn from tags alone. So give the player clear tags that look different from the partner (species, colors, outfit) and put the action in each character\'s own tags (e.g. partner: "falling backward"; me: "pushing").',
+    '- The partner always gets a reference picture; the player gets one only when me.has_reference_picture is true, otherwise the player is drawn from tags alone. Give the player clear tags that look different from the partner (species, colors, outfit) and put the action in each character\'s own tags (e.g. partner: "falling backward"; me: "pushing").',
+    '- partner_negative / me_negative: when both are in the picture, list the OTHER character\'s distinctive features that must not appear on this one (ears, gloves, accessories, clothes, colors), so their features do not swap. "" when only the partner is shown.',
     '- base: camera and composition, the action, place and background, lighting and time of day, mood. Tags only.',
     '- partner: start with the partner\'s gender tag, then their appearance tags (from partner.tags or partner.look), expression, pose and action. Tags only.',
     '- me: only when both is true: the player\'s gender tag, appearance and action. Otherwise "".',
@@ -1139,23 +1148,26 @@
     };
     if (o.ask) info.redraw = { request: String(o.ask).slice(0, 400), previous_prompt: o.prev || null };
     // 요청 없이 '그대로 다시 뽑기'면 그록을 안 부르고 전 프롬프트를 그대로 씀
-    const j = o.reuse ? { orient: o.reuse.orient, both: o.reuse.both, base: o.reuse.base, partner: o.reuse.partner, me: o.reuse.me, negative: o.reuse.negative, caption: o.cap || '' }
+    const j = o.reuse ? { orient: o.reuse.orient, both: o.reuse.both, base: o.reuse.base, partner: o.reuse.partner, me: o.reuse.me, partner_negative: o.reuse.partnerNeg || '', me_negative: o.reuse.meNeg || '', negative: o.reuse.negative, caption: o.cap || '' }
       : await pjson(SCENE_SYS, JSON.stringify(info, null, 1), { tok: 1500, temp: 0.6, signal: o.signal });
     const portrait = j.orient === 'portrait';
     const [w, h] = portrait ? PORTRAIT : LAND;
     const partner = cleanTags(j.partner), mine = j.both ? cleanTags(j.me) : '';
-    const chars = mine ? [{ caption: partner, x: 0.7, y: 0.5 }, { caption: mine, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }] : [];
+    const partnerNeg = mine ? cleanTags(j.partner_negative) : '', meNeg = mine ? cleanTags(j.me_negative) : '';
+    const chars = mine ? [{ caption: partner, uc: partnerNeg, x: 0.7, y: 0.5 }, { caption: mine, uc: meNeg, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }] : [];
     const prompt = join(o.furry ? 'fur dataset' : '', cleanTags(j.base) || 'pov, close-up');
     const model = NMODEL[o.model] ? o.model : DEF_MODEL;
     // 참조 세기: 만화 생성기 기본값과 같은 0.6 (낮을수록 자세·구도가 자유롭고, 높을수록 얼굴이 닮아)
     const strength = o.strength == null ? 0.6 : Math.max(0.3, Math.min(1, +o.strength || 0.6));
     const refs = o.ref ? [{ b64: await refB64(o.ref, model, o.refTag || ''), type: 'character&style', strength }] : [];
+    // 둘 다 나오고 내 그림도 있으면 참조 두 장 (상대: 캐릭터+그림체, 나: 캐릭터) → 10 Anlas
+    if (mine && o.meRef) refs.push({ b64: await refB64(o.meRef, model, o.meRefTag || ''), type: 'character', strength });
     // 특별 장면은 정밀 참조 한 장(상대만) → 한 장에 5 Anlas. 크기는 노벨AI 보통 크기라 그 밖의 비용은 없어
     const blob = await naiLock(() => naiGen({ model, prompt, neg: join(NEG_PERSON, cleanTags(j.negative)), w, h, chars, refs }, o.signal));
     const k = 'sc_' + Date.now().toString(36);
     await put(o.w, k, blob.size <= 1_650_000 ? blob : await shrink(blob, 1216, false));
     // 그록이 쓴 프롬프트도 같이 돌려줌 (그림 창에서 보여 주고, 다시 그릴 때 바탕으로 씀)
-    const pr = { orient: portrait ? 'portrait' : 'landscape', both: !!mine, base: cleanTags(j.base), partner, me: mine, negative: cleanTags(j.negative), strength };
+    const pr = { orient: portrait ? 'portrait' : 'landscape', both: !!mine, base: cleanTags(j.base), partner, me: mine, partnerNeg, meNeg, negative: cleanTags(j.negative), strength, refs: refs.length };
     return { k, cap: String(j.caption || '').replace(/\s+/g, ' ').trim().slice(0, 30), portrait, pr };
   }
 
@@ -1164,7 +1176,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
   window.WORLD = {
-    openBuilder, hasDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, manage, resume, stop, fillMissing, busy: busyGen,
+    openBuilder, hasDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, putRef, manage, resume, stop, fillMissing, busy: busyGen,
     makeScene, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
     // 테스트용
     _t: { cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },

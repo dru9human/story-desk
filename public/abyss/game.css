@@ -339,3 +339,7 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .rng input { flex: 1; min-width: 140px; }
 .rng b { color: #ffe9b0; min-width: 34px; }
 .rng small { width: 100%; color: #8fb6d8; font-size: 11.5px; }
+.meref { display: flex; gap: 10px; align-items: flex-start; margin: 6px 0; }
+.refpic.small { width: 64px; flex: none; aspect-ratio: 4/5; }
+.meref .hint { margin: 2px 0 6px; }
+.meref .btn.small { padding: 6px 10px; font-size: 13px; }
