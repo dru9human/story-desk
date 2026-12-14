@@ -26,7 +26,8 @@
     const n = ME();
     return String(str).replace(/\{나(가|는|를|와|랑|야)?\}/g, (_, j) => !j ? n : j === '가' ? iga(n) : j === '는' ? eunneun(n) : j === '를' ? josa(n, '을', '를') : j === '와' ? josa(n, '과', '와') : j === '랑' ? josa(n, '이랑', '랑') : josa(n, '아', '야'));
   }
-  function SYS() {
+  function SYS(cid) {
+    const lover = !!(cid && G && G.rel && G.rel[cid] && G.rel[cid].lover);
     return M([
       '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」에서 한 인물을 연기하는 배우야.',
       '- 반드시 자연스러운 한국어로만 써. 영어·한자·일본어를 섞지 마.',
@@ -35,10 +36,12 @@
       '- [고정 메모]와 [기억 노트]는 실제로 있었던 일이야. 잊거나 어긋나게 말하지 마. 기억나는 일은 자연스럽게 꺼내도 돼.',
       '- {나가} *별표* 안에 쓴 건 {나}의 행동이야. 그 행동에 몸짓과 말로 반응해.',
       '- 별표가 없어도 인물을 이름으로 가리키며 \'~한다\', \'~해 줘\'로 끝나는 문장은 {나}의 대사가 아니라 행동 설명이야.',
-      '- 관계 단계에 맞게 반응해. 아직 가깝지 않은데 스킨십이나 고백이 오면 당황하거나 선을 그어.',
+      lover ? '- 둘은 사귀는 사이야. 손잡기·포옹·키스 같은 스킨십은 자연스럽고 다정하게 받아 줘. 부끄러워해도 좋아하는 티가 나게, 선을 긋지는 마.'
+        : '- 관계 단계에 맞게 반응해. 아직 가깝지 않은데 스킨십이나 고백이 오면 당황하거나 선을 그어.',
       '- 설렘은 천천히, 간질간질하게. 감정은 설명하지 말고 ' + (D.BODY || '표정·몸짓·말끝') + '으로 보여 줘.',
       '- 한 번에 짧게: 행동 0~2줄 + 대사 1~3마디. {나가} 대답할 틈을 남기고 끝내.',
-      '- 호감도는 냉정하게 매겨. 평범한 대화는 0이나 +1, 마음을 움직인 말·행동만 +2~+3, +4~+5는 아주 드문 큰 순간이야. 무례하거나, 같은 칭찬을 되풀이하거나, 관계에 비해 너무 앞서 가면 -1~-5.',
+      '- 호감도는 냉정하게 매겨. 평범한 대화는 0이나 +1, 마음을 움직인 말·행동만 +2~+3, +4~+5는 아주 드문 큰 순간이야. ' +
+        (lover ? '무례하거나 같은 칭찬을 되풀이하면 -1~-5. 연인 사이의 스킨십 때문에 호감도를 깎지는 마.' : '무례하거나, 같은 칭찬을 되풀이하거나, 관계에 비해 너무 앞서 가면 -1~-5.'),
       '- 정해진 형식 말고는 아무것도 쓰지 마.',
     ].join('\n'));
   }
@@ -317,7 +320,7 @@
   function outFmt(cid, mode) {
     const n = C(cid).n;
     return [
-      '[출력 형식] 아래 줄들만, 이 순서로 써. 다른 말·제목·설명은 쓰지 마.',
+      '[출력 형식] 아래 줄들만, 이 순서로 써. 줄마다 맨 앞에 「표정:」「대사:」 같은 이름표를 꼭 붙여. 값만 쓰면 안 돼. 다른 말·제목·설명은 쓰지 마.',
       '표정: (' + moodGuide(cid) + ' 중 하나의 글자)',
       '행동: (' + n + '의 행동·표정을 3인칭으로 짧게. 없으면 이 줄은 빼)',
       '대사: (' + n + iga(n).slice(n.length) + ' 하는 말. 따옴표 없이)',
@@ -358,7 +361,7 @@
     else if (mode === 'last') task = iga(ME()) + ' 방금 한 말·행동에 반응하되, 이제 ' + n + iga(n).slice(n.length) + ' 가 봐야 할 시간이야. 아쉬움을 담아 자연스럽게 대화를 마무리해. 끝: 예.';
     else task = iga(ME()) + ' 방금 한 말·행동에 이어서 ' + josa(n, '으로서', '로서') + ' 반응해.';
     const tail = '[이번 차례]\n' + task + '\n\n' + outFmt(cid, mode);
-    return finish(cid, blocks, tail, SYS());
+    return finish(cid, blocks, tail, SYS(cid));
   }
   // 최근 대화: 남는 자리만큼, 뒤에서부터
   function finish(cid, blocks, tail, sys) {
@@ -382,7 +385,7 @@
   function outFmtX(cid) {
     const n = C(cid).n, ga = iga(n).slice(n.length);
     return [
-      '[출력 형식] 아래 줄들만, 이 순서로 써. 다른 말·제목·설명은 쓰지 마.',
+      '[출력 형식] 아래 줄들만, 이 순서로 써. 줄마다 맨 앞에 「표정:」「대사:」 같은 이름표를 꼭 붙여. 값만 쓰면 안 돼. 다른 말·제목·설명은 쓰지 마.',
       '표정: (' + moodGuide(cid) + ' 중 하나의 글자)',
       '행동: (' + n + '의 행동을 3인칭으로 짧게. 없으면 이 줄은 빼)',
       '대사: (' + n + ga + ' 하는 말. 따옴표 없이)',
@@ -419,8 +422,33 @@
   /* ───────── 답 해석 ───────── */
   const KEYS = { 표정: 'mood', 행동: 'act', 대사: 'line', 호감도: 'aff', 추천: 'sugg', 고정: 'pin', 소문: 'rumor', 장면: 'scene', 끝: 'end' };
   const NONE = /^(없음|없다|없어|none|null|-|x|n\/a|\(없음\)|아니|아니오|no)\.?$/i;
+  const NONE_LINE = /^(없음|none|null|-|n\/a|\(없음\))\.?$/i;
   function unq(s) { return s.trim().replace(/^["“”'‘’「『]+|["“”'‘’」』]+$/g, '').trim(); }
+  // 이름표를 빼먹고 값만 순서대로 쓴 꼬리('+1 (이유)' 줄부터) → 이름표를 붙여서 읽음
+  const LABEL_RE = /^[-*•\s]*\**\s*(표정|행동|대사|호감도|추천|고정|소문|장면|끝)\s*\**\s*[:：]/;
+  const DELTA_RE = /^(?:[+\-−–]\s*\d{1,2}|\d{1,2}(?=\s*[(（])|0)\s*(?:[(（][^)）]*[)）])?\s*[.。]?$/;
+  function relabel(text) {
+    const lines = String(text || '').split('\n').map((l) => l.trim());
+    if (lines.some((l) => /^[-*•\s]*\**\s*호감도\s*\**\s*[:：]/.test(l))) return text;
+    const i = lines.findIndex((l) => DELTA_RE.test(l));
+    if (i < 0) return text;
+    const rest = ['고정', '소문'].concat(sceneOn() ? ['장면'] : []);
+    const out = lines.slice(0, i), sugg = [];
+    let ri = 0, end = '';
+    out.push('호감도: ' + lines[i]);
+    for (const l of lines.slice(i + 1)) {
+      if (!l) continue;
+      if (LABEL_RE.test(l)) { out.push(l); continue; }
+      if (/[|｜]/.test(l) || /^[*"“'‘]/.test(l)) { sugg.push(l); continue; }
+      if (/^(예|네|응|아니|아니요|아니오|아뇨|yes|no)\s*[.!。]?$/i.test(l)) { end = '끝: ' + l; continue; }
+      if (ri < rest.length) out.push(rest[ri++] + ': ' + l);
+    }
+    if (sugg.length) out.push('추천: ' + sugg.join(' | '));
+    if (end) out.push(end);
+    return out.join('\n');
+  }
   function parseReply(text, cid) {
+    text = relabel(text);
     const out = { mood: '', parts: [], delta: 0, why: '', sugg: [], pin: '', rumor: '', scene: '', end: false, keyed: false };
     const meRe = new RegExp('^' + ME().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[:：(]');
     let last = null;
@@ -433,8 +461,8 @@
         const k = KEYS[m[1]], v = m[2].trim();
         last = k;
         if (k === 'mood') { const g = v.match(/[a-z]/i); out.mood = g ? g[0].toLowerCase() : ''; }
-        else if (k === 'act') { if (v && !NONE.test(v)) out.parts.push({ r: 'act', t: v.replace(/^\(|\)$/g, '').trim() }); }
-        else if (k === 'line') { if (/^[(\[]?[a-z][)\]]?$/i.test(unq(v))) { if (!out.mood) out.mood = unq(v).replace(/[^a-z]/gi, '').toLowerCase(); } else if (v && !NONE.test(v)) out.parts.push({ r: 'npc', t: unq(v) }); }
+        else if (k === 'act') { if (v && !NONE_LINE.test(v)) out.parts.push({ r: 'act', t: v.replace(/^\(|\)$/g, '').trim() }); }
+        else if (k === 'line') { if (/^[(\[]?[a-z][)\]]?$/i.test(unq(v))) { if (!out.mood) out.mood = unq(v).replace(/[^a-z]/gi, '').toLowerCase(); } else if (v && !NONE_LINE.test(v)) out.parts.push({ r: 'npc', t: unq(v) }); }
         else if (k === 'aff') { const g = v.match(/([+\-−–]?\s*\d+)/); if (g) out.delta = parseInt(g[1].replace(/[−–]/, '-').replace(/\s/g, ''), 10) || 0; const w = v.match(/\(([^)]*)\)/); out.why = w ? w[1].trim() : v.replace(/^[+\-−–]?\s*\d+\s*/, '').trim(); }
         else if (k === 'sugg') out.sugg = suggOf(v).slice(0, 3);
         else if (k === 'pin') { if (v && !NONE.test(v)) out.pin = v.replace(/^\(|\)$/g, '').trim(); }
@@ -443,6 +471,7 @@
         else if (k === 'end') out.end = /^(예|네|응|yes|true|o)/i.test(v);
         continue;
       }
+      if (/^\(?없음\)?[.。]?$/.test(l)) continue; // 빈 칸 표시('없음')는 말풍선에 안 넣음
       // 이름표 없이 표정 글자만 온 줄("b", "(b)", "표정 b")은 표정으로 쓰고 말풍선에는 안 넣음
       const lone = l.replace(/^[-*•\s]+/, '').replace(/^표정\s*/, '').match(/^[(\[（]?\s*([a-z])\s*[)\]）]?[.。]?$/i);
       if (lone) { if (!out.mood) out.mood = lone[1].toLowerCase(); continue; }
@@ -468,7 +497,7 @@
   // 추천 줄 나누기: | 가 기본, 없으면 ' / '
   function suggOf(v) {
     const parts = /[|｜]/.test(v) ? v.split(/\s*[|｜]\s*/) : v.split(/\s+\/\s+/);
-    return parts.map((x) => unq(x.replace(/^[-*•·\s]*\d*[.)]?\s*(?=\S)/, (m) => (/\*/.test(m) ? '*' : '')))).map((x) => x.trim()).filter((x) => x && x !== '*' && !NONE.test(x));
+    return parts.map((x) => x.trim().replace(/^["“]([^"”]{1,40})["”]\s*(하고|라고|며|면서)\s.*$/, '$1')).map((x) => unq(x.replace(/^[-*•·\s]*\d*[.)]?\s*(?=\S)/, (m) => (/\*/.test(m) ? '*' : '')))).map((x) => x.trim()).filter((x) => x && x !== '*' && !NONE.test(x));
   }
   function defaultSugg(cid) {
     const n = C(cid).n;
