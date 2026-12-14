@@ -28,7 +28,7 @@
   };
   const DEF_MODEL = 'nai-diffusion-4-5-full';
   const UC = 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page';
-  const NEG_PERSON = 'nsfw, nude, explicit, child, young, loli, shota, text, watermark, signature, speech bubble';
+  const NEG_PERSON = 'text, watermark, signature, speech bubble';
   // 특별 장면이 만화 칸(4컷 같은)으로 나뉘지 않게
   const NEG_PANELS = 'comic, 4koma, multiple panels, panel layout, split screen, collage';
   const NEG_NOBODY = '1girl, 1boy, solo, person, people, character, anthro, furry, animal, text, watermark, signature';
