@@ -510,7 +510,7 @@
   /* ───────── 세계 정리 (노벨AI 글 AI) ───────── */
   async function suggestPlaces(dr) {
     const sys = '너는 연애 시뮬레이션 게임의 세계를 짜는 기획자야. 요청한 형식만 써. 한국어로만 써.';
-    const cs = dr.chars.map((c) => '- ' + c.n + ' (' + c.age + '살, ' + (c.role === 'x' ? '조연' : '연애 상대') + '): ' + oneLine(c.sheet, 400) + (c.rel ? ' / 주인공과: ' + oneLine(c.rel, 200) : '')).join('\n');
+    const cs = dr.chars.map((c) => '- ' + c.n + ' (' + (c.age ? c.age + '살' : '성인') + ', ' + (c.role === 'x' ? '조연' : '연애 상대') + '): ' + oneLine(c.sheet, 400) + (c.rel ? ' / 주인공과: ' + oneLine(c.rel, 200) : '')).join('\n');
     const user = '[세계 설정] ' + (dr.title || '') + '\n' + String(dr.text || '').slice(0, 8000) + '\n\n[등장인물]\n' + cs + '\n\n' +
       '이 세계에서 주인공이 아침·낮·밤에 찾아갈 수 있는 장소 7곳을 정해 줘. 등장인물들이 평소에 일하거나 쉬거나 놀 만한 곳으로, 서로 겹치지 않게. 주인공의 방은 빼.\n' +
       '그리고 21일째 밤에 열리는 마지막 큰 행사(축제·파티 같은 것) 하나와, 이 세계 사람들을 묶어서 부를 말(예: 마을, 학교, 기지, 섬)도 정해 줘.\n\n' +
@@ -544,7 +544,7 @@
   function planUser(W, chars, withPro, others) {
     const me = W.me.n;
     const pl = W.places.map((p) => p.id + ' ' + p.n + (p.d ? ' (' + p.d + ')' : '')).join('\n');
-    const cs = chars.map((c) => c.id + ' ' + c.n + ' · ' + c.age + '살 · ' + (c.role === 'x' ? '조연(연애 상대 아님)' : '연애 상대') +
+    const cs = chars.map((c) => c.id + ' ' + c.n + ' · ' + (c.age ? c.age + '살' : '성인') + ' · ' + (c.role === 'x' ? '조연(연애 상대 아님)' : '연애 상대') +
       '\n  생김새: ' + (c.look || '(그림 참고)') + '\n  성격·말투: ' + oneLine(c.sheet, 1500) + (c.rel ? '\n  ' + wa(me) + '의 관계: ' + oneLine(c.rel, 400) : '')).join('\n');
     const user = '[세계] ' + W.title + '\n' + W.text.slice(0, 8000) + '\n\n[주인공] ' + me + ': ' + oneLine((W.me.look || '') + ' ' + (W.me.about || ''), 1000) +
       '\n\n[장소]\n' + pl + '\n\n[21일째 밤 행사] ' + W.fest.n + (W.fest.d ? ' — ' + W.fest.d : '') + '\n\n[등장인물]\n' + cs + '\n\n' +
@@ -613,7 +613,7 @@
       world: W.title + ': ' + W.text.slice(0, 6000),
       furry: !!W.furry,
       me: { name: W.me.n, look: W.me.look || '', about: W.me.about || '', has_reference_picture: !!W.me.ref, own_tags: W.me.utags || '' },
-      chars: W.chars.map((c) => ({ id: c.id, name: c.n, age: c.age, look: c.look || '', personality: oneLine(c.sheet, 800), has_reference_picture: !!c.ref, own_tags: c.utags || '' })),
+      chars: W.chars.map((c) => ({ id: c.id, name: c.n, age: c.age || 'adult', look: c.look || '', personality: oneLine(c.sheet, 800), has_reference_picture: !!c.ref, own_tags: c.utags || '' })),
       places: W.places.map((p) => ({ id: p.id, name: p.n, about: p.d || '' })),
       room: W.me.n + '의 방 (침실)',
       fest: { name: W.fest.n, about: W.fest.d || '' },
@@ -735,7 +735,7 @@
   function sheetOf(c, W) {
     const me = W.me.n;
     return [
-      (c.sp || (W.furry ? '수인' : '사람')) + ' · ' + c.age + '살' + (c.job ? ' · ' + c.job : '') + '.' + (c.look ? ' 생김새: ' + c.look : ''),
+      (c.sp || (W.furry ? '수인' : '사람')) + ' · ' + (c.age ? c.age + '살' : '성인') + (c.job ? ' · ' + c.job : '') + '.' + (c.look ? ' 생김새: ' + c.look : ''),
       '성격·말투: ' + c.sheet,
       c.rel ? wa(me) + '의 관계: ' + c.rel : '',
       c.know ? c.know : '',
@@ -748,7 +748,7 @@
     const chars = {}, extras = {}, LI = [], XLI = [], INTRO = {}, AFF = {}, NOTES = {};
     W.chars.forEach((c, i) => {
       const o = {
-        n: c.n, sp: c.sp || (W.furry ? '수인' : '사람'), age: c.age, role: c.job || (c.role === 'x' ? '조연' : home + ' 사람'), c: c.color || COLORS[i % COLORS.length], moods: 'nhbsowa',
+        n: c.n, sp: c.sp || (W.furry ? '수인' : '사람'), age: c.age || '', role: c.job || (c.role === 'x' ? '조연' : home + ' 사람'), c: c.color || COLORS[i % COLORS.length], moods: 'nhbsowa',
         call: c.call || me, love: c.love || '', know: c.know || '', sheet: sheetOf(c, W), at: fixAt(c.at, pids, c.role === 'x', i), alt: fixAt(c.alt, pids, false, i + 2), g: c.gender || '',
         end: { t: '', d: '', cg: '', c: c.color || COLORS[i % COLORS.length] },
       };
@@ -793,7 +793,7 @@
   function newDraft() {
     return { v: 1, wid: newWid(), step: 1, title: '', text: '', furry: true, model: DEF_MODEL, home: '', me: { n: '', look: '', about: '', love: '', ref: '', utags: '' }, chars: [blankChar(1)], styleFrom: '', places: [], fest: { e: '🎆', n: '', d: '' } };
   }
-  function blankChar(i) { return { id: 'c' + i, n: '', age: '', role: 'li', look: '', sheet: '', rel: '', call: '', love: '', ref: '', utags: '' }; }
+  function blankChar(i) { return { id: 'c' + i, n: '', role: 'li', look: '', sheet: '', rel: '', call: '', love: '', ref: '', utags: '' }; }
   const TAG_HINT = '<small>선택 · 영어 태그를 쉼표로. 적으면 그록이 쓴 태그 대신 이걸 그대로 써</small>';
   const saveDraft = () => { clearTimeout(drTimer); drTimer = setTimeout(() => K.saveJSON(DRAFT_KEY, dr), 300); };
   function hasDraft() { const d = K.loadJSON(DRAFT_KEY, null); return !!(d && d.wid && (d.text || (d.chars || []).some((c) => c.n))); }
@@ -838,7 +838,7 @@
     dr.chars.forEach((c, i) => {
       html.push('<div class="ccard" data-i="' + i + '"><div class="chead"><b>인물 ' + (i + 1) + '</b><span class="seg"><button type="button" data-role="li" class="' + (c.role !== 'x' ? 'on' : '') + '">💞 연애 상대</button><button type="button" data-role="x" class="' + (c.role === 'x' ? 'on' : '') + '">💬 조연</button></span>' +
         (dr.chars.length > 1 ? '<button type="button" class="cdel" title="빼기">🗑️</button>' : '') + '</div><div class="cgrid">' + refBox('c', i, c.ref) + '<div class="cfields">' +
-        '<div class="row2"><label class="fl">이름 *<input data-f="n" value="' + esc(c.n) + '"></label><label class="fl">나이 * <small>성인만</small><input data-f="age" type="number" inputmode="numeric" min="' + ADULT + '" max="999" value="' + esc(c.age) + '"></label></div>' +
+        '<label class="fl">이름 *<input data-f="n" value="' + esc(c.n) + '"></label>' +
         '<label class="fl">생김새 <small>그림이 있으면 비워도 돼</small><input data-f="look" value="' + esc(c.look) + '" placeholder="예: 하얀 털의 북극여우, 둥근 안경, 갈색 코트"></label>' +
         '<label class="fl">그림 태그 ' + TAG_HINT + '<input data-f="utags" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(c.utags || '') + '" placeholder="예: 1girl, fox girl, orange hair, round glasses"></label>' +
         '<label class="fl">성격·말투 *<textarea data-f="sheet" rows="3" placeholder="예: 무뚝뚝하지만 속은 다정함. 짧은 반말에 말끝을 흐림. 따뜻한 차를 좋아함.">' + esc(c.sheet) + '</textarea></label>' +
@@ -917,10 +917,13 @@
       if (e.name !== 'AbortError') K.toast(esc(errMsg(e)), 'bad', 4000);
     } finally { if (box) box.classList.remove('busy'); }
   }
+  // 나이 칸은 없지만 모두 성인이라, 어린 나이·학생이라고 적힌 인물은 막음
+  const MINOR_TXT = /(^|[^\d])(1[0-8]|[1-9])\s*(살|세(?![기대]))(?!\s*(때|무렵|부터|까지|에|쯤|이었|였|이던))|초등학생|중학생|고등학생|초딩|중딩|고딩|미성년/;
   function check1() {
     const bad = (msg, sel) => { K.toast(msg, 'bad', 3500); const el = sel && $('#bBody').querySelector(sel); if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); } return false; };
     if (String(dr.text || '').trim().length < 10) return bad('세계 설정을 조금만 더 적어 줘 (10자 이상).', '#wText');
     if (!dr.me.n) return bad('내 이름을 적어 줘.', '#meN');
+    for (const [f, id] of [['look', '#meLook'], ['about', '#meAbout'], ['love', '#meLove']]) if (MINOR_TXT.test(dr.me[f] || '')) return bad('주인공도 성인이어야 해. 어린 나이나 학생이라고 적힌 부분을 고쳐 줘.', id);
     const HANGUL = /[ㄱ-ㅎㅏ-ㅣ가-힣]/;
     if (HANGUL.test(dr.me.utags || '')) return bad('그림 태그는 영어로 적어 줘 (예: 1boy, wolf, grey fur).', '#meTags');
     const names = new Set([dr.me.n]);
@@ -929,9 +932,7 @@
       if (!c.n) return bad('인물 ' + (i + 1) + '의 이름을 적어 줘.', sel + '[data-f=n]');
       if (names.has(c.n)) return bad('이름이 겹쳐: ' + esc(c.n), sel + '[data-f=n]');
       names.add(c.n);
-      const age = parseInt(c.age, 10);
-      if (!Number.isFinite(age)) return bad(esc(c.n) + '의 나이를 적어 줘.', sel + '[data-f=age]');
-      if (age < ADULT) return bad('성인(' + ADULT + '살 이상) 캐릭터만 넣을 수 있어.', sel + '[data-f=age]');
+      for (const f of ['sheet', 'look', 'rel', 'love']) if (MINOR_TXT.test(c[f] || '')) return bad(esc(c.n) + '은(는) 성인으로만 넣을 수 있어. 어린 나이나 학생이라고 적힌 부분을 고쳐 줘.', sel + '[data-f=' + f + ']');
       if (String(c.sheet || '').trim().length < 4) return bad(esc(c.n) + '의 성격·말투를 적어 줘.', sel + '[data-f=sheet]');
       if (HANGUL.test(c.utags || '')) return bad(esc(c.n) + '의 그림 태그는 영어로 적어 줘 (예: 1girl, fox girl).', sel + '[data-f=utags]');
       if (!c.ref && String(c.look || '').trim().length < 2 && !safeTags(c.utags).length) return bad(esc(c.n) + '은(는) 그림이 없으니 생김새나 그림 태그를 적어 줘.', sel + '[data-f=look]');
@@ -1011,7 +1012,7 @@
     const W = {
       v: 1, id: dr.wid, title: dr.title.trim() || '나만의 세계', text: dr.text.trim(), furry: !!dr.furry, model: NMODEL[dr.model] ? dr.model : DEF_MODEL, home: (dr.home || '마을').trim(),
       me: { n: dr.me.n, look: (dr.me.look || '').trim(), about: (dr.me.about || '').trim(), love: (dr.me.love || '').trim(), ref: dr.me.ref || '', utags: (dr.me.utags || '').trim() },
-      chars: dr.chars.map((c, i) => ({ id: c.id, n: c.n, age: parseInt(c.age, 10), role: c.role === 'x' ? 'x' : 'li', look: (c.look || '').trim(), sheet: (c.sheet || '').trim(), rel: (c.rel || '').trim(), call: (c.call || '').trim(), love: (c.love || '').trim(), ref: c.ref || '', utags: (c.utags || '').trim(), color: COLORS[i % COLORS.length] })),
+      chars: dr.chars.map((c, i) => ({ id: c.id, n: c.n, age: parseInt(c.age, 10) >= ADULT ? parseInt(c.age, 10) : '', role: c.role === 'x' ? 'x' : 'li', look: (c.look || '').trim(), sheet: (c.sheet || '').trim(), rel: (c.rel || '').trim(), call: (c.call || '').trim(), love: (c.love || '').trim(), ref: c.ref || '', utags: (c.utags || '').trim(), color: COLORS[i % COLORS.length] })),
       styleFrom: sf,
       places: places.map((p, i) => ({ id: 'p' + (i + 1), e: (p.e || '📍').slice(0, 4), n: p.n.trim(), d: (p.d || '').trim() })),
       fest: { e: (dr.fest.e || '🎆').slice(0, 4), n: dr.fest.n.trim(), d: (dr.fest.d || '').trim() },

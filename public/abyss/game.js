@@ -40,6 +40,7 @@
       '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」에서 한 인물을 연기하는 배우야.',
       '- 반드시 자연스러운 한국어로만 써. 영어·한자·일본어를 섞지 마.',
       '- [인물]에 적힌 그 인물 하나만 연기해. {나}(플레이어)의 대사·생각·행동은 절대 지어내지 마.',
+      '- 모든 등장인물과 {나}는 성인이야.',
       '- 인물의 성격·말투·나이·관계를 그대로 지켜. 다른 ' + D.HOME + ' 사람은 이야기 속에서 언급만 해.',
       '- [고정 메모]와 [기억 노트]는 실제로 있었던 일이야. 잊거나 어긋나게 말하지 마. 기억나는 일은 자연스럽게 꺼내도 돼.',
       '- {나가} *별표* 안에 쓴 건 {나}의 행동이야. 그 행동에 몸짓과 말로 반응해.',
@@ -59,6 +60,7 @@
       '너는 연애 시뮬레이션 게임 「' + D.TITLE + '」의 조연 한 명을 연기하는 배우야.',
       '- 반드시 자연스러운 한국어로만 써. 영어·한자·일본어를 섞지 마.',
       '- [인물]에 적힌 그 인물 하나만 연기해. {나}(플레이어)의 대사·생각·행동은 절대 지어내지 마.',
+      '- 모든 등장인물과 {나}는 성인이야.',
       '- 너는 연애 상대가 아니야. {나랑} 짧고 재밌게 수다를 떨어. 설렘 연출은 하지 마.',
       '- {나가} ' + D.LI.map((c) => C(c).n).join('·') + '에 대해 물으면, [네가 아는 것]에 적힌 것만 힌트로 알려 줘. 한 번에 한두 개씩, 네 성격대로. 없는 사실은 지어내지 마.',
       '- [' + D.HOME + ' 소문]은 ' + D.HOME + ' 사람들이 다 아는 일이야. 신나서 옮겨도 돼.',
@@ -718,7 +720,7 @@
     // 사람
     $('#mPeople').innerHTML = D.LI.map((c) => {
       const p = whereIs(c), r = R(c);
-      return '<div class="pcard" style="--c:' + C(c).c + '"><img src="' + img(c + '_n') + '" alt=""><div class="pinfo"><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + C(c).age + '살 · ' + C(c).role + '</small>' +
+      return '<div class="pcard" style="--c:' + C(c).c + '"><img src="' + img(c + '_n') + '" alt=""><div class="pinfo"><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + (C(c).age ? C(c).age + '살 · ' : '') + C(c).role + '</small>' +
         '<div class="prel">' + (r.lover ? '💕 연인' : D.STAGES[stageOf(c)].n) + ' · ❤️ ' + r.aff + heart(c) + '</div><div class="pwhere">지금: ' + D.places[p].n + (r.last ? ' · 마지막으로 만난 날 ' + r.last + '일째' : ' · 아직 안 만났어') + '</div></div>' +
         '<button class="btn" data-go="' + c + '">찾아가기</button></div>';
     }).join('') + (fest ? '' : (D.XLI.length ? '<h3 class="xhead">💬 ' + esc(D.HOME) + ' 사람들 <small>수다 떨면 힌트·소문을 들을 수 있어. 시간은 안 흘러 (한 시간대에 한 번씩)</small></h3>' + D.XLI.map((c) => {
@@ -1694,7 +1696,7 @@
     $('#pBg').style.backgroundImage = 'url(' + img(pg.bg) + ')';
     $('#pText').innerHTML = pg.t; // 데이터에 적어 둔 글이라 그대로 써도 돼
     let faces = '';
-    if (pg.faces === 'li') faces = D.LI.map((c) => '<div class="pf" style="--c:' + C(c).c + '"><img src="' + img(c + '_n') + '" alt=""><div><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + C(c).age + '살 · ' + C(c).role + '</small><p>' + esc(D.INTRO[c]) + '</p></div></div>').join('');
+    if (pg.faces === 'li') faces = D.LI.map((c) => '<div class="pf" style="--c:' + C(c).c + '"><img src="' + img(c + '_n') + '" alt=""><div><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + (C(c).age ? C(c).age + '살 · ' : '') + C(c).role + '</small><p>' + esc(D.INTRO[c]) + '</p></div></div>').join('');
     if (pg.faces === 'x') faces = D.XLI.map((c) => '<div class="pf x" style="--c:' + C(c).c + '"><img src="' + img(c + '_h') + '" alt=""><div><b>' + C(c).n + '</b> <small>' + C(c).sp + ' · ' + C(c).role + '</small><p>' + esc(C(c).tip) + '</p></div></div>').join('');
     $('#pFaces').innerHTML = faces;
     $('#pFaces').hidden = !faces;
