@@ -1113,9 +1113,19 @@
       ref: ref && ref.blob, refTag: ref && ref.tag,
       world: D.WORLD, time: D.SLOTS[ent ? ent.slot : (extra && extra.slot) || 0] || '', place: { name: P.n, about: P.d, tags: placeTags(g, pid) },
       partner: { name: c.n, gender: wc ? wc.gender : c.g === 'male' ? '1boy' : c.g === 'female' ? '1girl' : '', tags: wc ? wc.tags || '' : '', look: wc ? wc.look || '' : String(c.sheet || '').split('\n')[0] },
-      me: { name: ME(), gender: g.world ? g.world.me.gender || '' : '', tags: g.world ? g.world.me.tags || '' : '', look: (D.ME && D.ME.look) || '' },
+      me: meLook(g),
       stage: r.lover ? '연인' : D.STAGES[D.stageOf(r.aff, r.lover)].n, recent, note: (ent && ent.note) || '',
     }, extra || {}));
+  }
+  // 특별 장면에 나도 나올 때 쓰는 내 생김새: 설정의 '내 생김새' → 세계에서 적은 생김새 → 기본
+  function meLook(g) {
+    const own = String((g.ai && g.ai.meLook) || '').trim();
+    return {
+      name: ME(),
+      gender: own ? '' : g.world ? g.world.me.gender || '' : '',
+      tags: own ? '' : g.world ? g.world.me.tags || '' : '',
+      look: own || (g.world ? g.world.me.look : '') || (D.ME && D.ME.look) || '',
+    };
   }
   async function runScene(cid, ent) {
     const g = G, r = g.rel[cid], c = C(cid);
@@ -1150,7 +1160,7 @@
     }
   }
   // 그림 창에서 "이렇게 다시 그려 줘" → 그록이 요청대로 프롬프트를 다시 쓰고 노벨AI가 새로 그림 (원래 그림은 앨범에 남음)
-  async function redrawScene(rec, ask) {
+  async function redrawScene(rec, ask, strength) {
     const g = G, cid = rec.cid, r = g.rel[cid], c = C(cid);
     if (!r || !c) return;
     if (sceneBusy) { K.toast('다른 그림을 그리는 중이야. 조금만 기다려 줘', '', 2200); return; }
@@ -1160,8 +1170,11 @@
     if (ent && G.meet && G.meet.cid === cid) { ent.st = 'wait'; renderLog(); }
     K.toast('📸 다시 그리는 중… 다 되면 보여 줄게', '', 2500);
     try {
-      const res = await sceneCall(g, cid, ent, { ask, prev: rec.pr || null, note: (ent && ent.note) || rec.cap || '' });
-      const nrec = { w: sceneStore(g), k: res.k, cap: res.cap || rec.cap || c.n, cid, d: rec.d || g.day, p: res.portrait ? 1 : 0, id: rec.id || (ent && ent.id) || '', pr: res.pr, ask };
+      const extra = { prev: rec.pr || null, note: (ent && ent.note) || rec.cap || '', strength };
+      if (ask) extra.ask = ask;
+      else { extra.reuse = rec.pr; extra.cap = rec.cap; } // 같은 프롬프트로 다시 뽑기 (그록 안 부름)
+      const res = await sceneCall(g, cid, ent, extra);
+      const nrec = { w: sceneStore(g), k: res.k, cap: res.cap || rec.cap || c.n, cid, d: rec.d || g.day, p: res.portrait ? 1 : 0, id: rec.id || (ent && ent.id) || '', pr: res.pr, ask: ask || rec.ask || '' };
       g.album.push(nrec);
       if (ent) Object.assign(ent, { st: 'ok', k: nrec.k, w: nrec.w, p: nrec.p, t: nrec.cap, pr: nrec.pr });
       if (G === g) {
@@ -1196,18 +1209,21 @@
         row('구도', (pr.orient === 'portrait' ? '세로' : '가로') + ' · ' + (pr.both ? '둘 다 나옴' : '상대만 (1인칭)')) +
         (rec.ask ? row('내 요청', rec.ask) : '') + row('배경·동작', pr.base) + row(C(rec.cid) ? C(rec.cid).n : '상대', pr.partner) + row(ME(), pr.me) + row('빼기', pr.negative) +
         '</dl></details>' : '<p class="dim small">이 그림은 프롬프트 기록이 없어 (기능이 생기기 전 그림).</p>') +
-      (C(rec.cid) ? '<div class="redraw"><textarea id="rdAsk" rows="2" maxlength="300" placeholder="어떻게 다시 그릴까? 예: 내가 ' + esc(josa(C(rec.cid).n, '을', '를')) + ' 밀어서 넘어뜨리는 장면. 나도 같이 나오게"></textarea>' +
-        '<button class="btn" data-a="redo">🔄 이렇게 다시 그리기</button><p class="hint">그록이 요청대로 프롬프트를 다시 쓰고 노벨AI가 새로 그려 (약 5 Anlas). 지금 그림은 앨범에 남아.</p></div>' : '') +
+      (C(rec.cid) ? '<div class="redraw"><textarea id="rdAsk" rows="2" maxlength="300" placeholder="어떻게 다시 그릴까? 예: 내가 ' + esc(josa(C(rec.cid).n, '을', '를')) + ' 밀어서 넘어뜨리는 장면"></textarea>' +
+        '<label class="rng">참조 세기 <b id="rdStv">' + (pr && pr.strength ? (+pr.strength).toFixed(2) : '0.60') + '</b><input id="rdSt" type="range" min="0.3" max="1" step="0.05" value="' + (pr && pr.strength ? pr.strength : 0.6) + '"><small>낮을수록 자세·구도가 자유롭고, 높을수록 ' + esc(C(rec.cid).n) + ' 얼굴을 더 닮아</small></label>' +
+        '<button class="btn" data-a="redo">🔄 다시 그리기</button><p class="hint">요청을 적으면 그록이 그대로 프롬프트를 다시 써. 비워 두면 같은 프롬프트로 다시 뽑아. 한 번에 5 Anlas고, 지금 그림은 앨범에 남아.</p></div>' : '') +
       '<div class="mbtns"><a class="btn ghost" data-a="dl" download="' + esc(String(rec.cap || 'scene').replace(/[\\/:*?"<>|]+/g, '')) + '.webp" href="' + (u || '#') + '">⬇️ 저장</a>' +
       (from.album != null ? '<button class="btn ghost" data-a="del">🗑️ 앨범에서 빼기</button>' : '') + '<button class="btn main" data-a="x">닫기</button></div>', { box: 'wide', closeOnBg: true });
     box.querySelector('[data-a=x]').onclick = () => K.closeModal();
     if (!u) window.WORLD.ensure(rec.w, rec.k).then((x) => { const im = box.querySelector('img'); if (im) im.src = x; const a = box.querySelector('[data-a=dl]'); if (a) a.href = x; }).catch(() => { });
     const redo = box.querySelector('[data-a=redo]');
+    const st = box.querySelector('#rdSt');
+    if (st) st.oninput = () => (box.querySelector('#rdStv').textContent = (+st.value).toFixed(2));
     if (redo) redo.onclick = () => {
       const ask = box.querySelector('#rdAsk').value.trim();
-      if (!ask) { K.toast('어떻게 다시 그릴지 적어 줘', '', 2000); box.querySelector('#rdAsk').focus(); return; }
+      if (!ask && !pr) { K.toast('어떻게 다시 그릴지 적어 줘', '', 2000); box.querySelector('#rdAsk').focus(); return; }
       K.closeModal();
-      redrawScene(rec, ask);
+      redrawScene(rec, ask, st ? +st.value : 0.6);
     };
     const del = box.querySelector('[data-a=del]');
     if (del) del.onclick = () => {
@@ -1403,6 +1419,8 @@
       '<p class="hint">기억 공간: 한 번에 ' + BUDGET.toLocaleString('ko-KR') + '자까지 AI에게 보여 줘. 넘친다는 답이 오면 알아서 줄여. <button class="mini" id="setBudget">처음대로</button></p>' +
       '<h3>📸 특별 장면 그림</h3><label class="chk"><input id="setScene" type="checkbox"' + (a.scenes !== false ? ' checked' : '') + '> 뽀뽀·포옹 같은 특별한 순간에 노벨AI로 그림 그리기 <small class="dim">(한 장에 약 5 Anlas)</small></label>' +
       '<label class="line">그록 모델 <input id="setGrok" placeholder="비우면 자동" value="' + esc(a.grok || '') + '" spellcheck="false"></label>' +
+      '<label class="line">내 생김새 <input id="setMe" maxlength="200" placeholder="' + esc((G.world ? G.world.me.look : '') || '예: 회색 상어 수인 남자, 흰 배, 노란 우비') + '" value="' + esc(a.meLook || '') + '"></label>' +
+      '<p class="hint">특별 장면에 ' + esc(ME()) + '도 나올 때 이대로 그려. 비우면 ' + (G.world ? '세계를 만들 때 적은 생김새로' : '기본(상어 수인)으로') + ' 그려.</p>' +
       '<p class="hint">' + (provs.includes('grok') ? '✍️ 그림 프롬프트는 그록이 써.' : '그록 키(XAI_KEY)가 없어서 그림 프롬프트는 노벨AI 글 AI가 대신 써.') + '</p>' +
       (G.world ? '<h3>🌍 이 세계</h3><div class="mbtns left"><button class="btn ghost" id="setArt">🎨 그림 보기·다시 만들기</button></div>' : '') +
       '<h3>💾 저장</h3><div class="mbtns left"><button class="btn ghost" id="setExport">백업 파일로 내보내기</button><label class="btn ghost">백업 파일 불러오기<input id="setImport" type="file" accept=".json,application/json" hidden></label></div>' +
@@ -1415,6 +1433,7 @@
     box.querySelector('#setModel').onchange = (e) => { a.model = e.target.value.trim(); touch(); };
     box.querySelector('#setScene').onchange = (e) => { a.scenes = e.target.checked; touch(); if (G.meet) renderInput(); };
     box.querySelector('#setGrok').onchange = (e) => { a.grok = e.target.value.trim(); touch(); };
+    box.querySelector('#setMe').onchange = (e) => { a.meLook = e.target.value.trim(); touch(); };
     if (box.querySelector('#setArt')) box.querySelector('#setArt').onclick = () => { K.closeModal(); flush(); window.WORLD.manage(G.world); };
     box.querySelector('#setBudget').onclick = () => { BUDGET = 20000; try { localStorage.removeItem('ab_budget'); } catch (e) { } K.toast('기억 공간을 20,000자로 되돌렸어', '', 2000); };
     box.querySelector('#setExport').onclick = () => {

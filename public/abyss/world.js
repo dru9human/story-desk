@@ -457,7 +457,8 @@
     'You direct ONE illustration of a special moment in a dating-sim game, written as a NovelAI Diffusion prompt. Return ONLY one JSON object:',
     '{"orient":"landscape","both":false,"base":"","partner":"","me":"","negative":"","caption":""}',
     '- Read the recent dialogue and the moment, and draw exactly what is happening right now, in this place and time of day.',
-    '- Default to a first-person POV shot where only the partner is visible ("pov", "pov hands", "close-up", "looking at viewer" ...): the picture is drawn with the partner\'s reference image, and two characters would blend together. Set "both": true only when the moment truly needs both bodies in frame (for example walking side by side, seen from behind).',
+    '- Draw it as a third-person illustration, like a comic panel. When the moment involves both of them (pushing, hugging, kissing, holding hands, carrying, leaning on each other ...), show both: set "both": true and write "me". When the partner is alone in the moment (blushing at a word, laughing ...), show only the partner. Use a first-person POV ("pov") only when redraw.request asks for it.',
+    '- Only the partner gets a reference picture; the player is drawn from tags alone. So give the player clear tags that look different from the partner (species, colors, outfit) and put the action in each character\'s own tags (e.g. partner: "falling backward"; me: "pushing").',
     '- base: camera and composition, the action, place and background, lighting and time of day, mood. Tags only.',
     '- partner: start with the partner\'s gender tag, then their appearance tags (from partner.tags or partner.look), expression, pose and action. Tags only.',
     '- me: only when both is true: the player\'s gender tag, appearance and action. Otherwise "".',
@@ -1137,14 +1138,17 @@
       partner: o.partner || {}, me: o.me || {}, relationship: o.stage || '', recent_dialogue: (o.recent || []).slice(-14), moment: o.note || '(지금 이 순간을 그림으로)',
     };
     if (o.ask) info.redraw = { request: String(o.ask).slice(0, 400), previous_prompt: o.prev || null };
-    const j = await pjson(SCENE_SYS, JSON.stringify(info, null, 1), { tok: 1500, temp: 0.6, signal: o.signal });
+    // 요청 없이 '그대로 다시 뽑기'면 그록을 안 부르고 전 프롬프트를 그대로 씀
+    const j = o.reuse ? { orient: o.reuse.orient, both: o.reuse.both, base: o.reuse.base, partner: o.reuse.partner, me: o.reuse.me, negative: o.reuse.negative, caption: o.cap || '' }
+      : await pjson(SCENE_SYS, JSON.stringify(info, null, 1), { tok: 1500, temp: 0.6, signal: o.signal });
     const portrait = j.orient === 'portrait';
     const [w, h] = portrait ? PORTRAIT : LAND;
     const partner = cleanTags(j.partner), mine = j.both ? cleanTags(j.me) : '';
     const chars = mine ? [{ caption: partner, x: 0.7, y: 0.5 }, { caption: mine, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }] : [];
     const prompt = join(o.furry ? 'fur dataset' : '', cleanTags(j.base) || 'pov, close-up');
     const model = NMODEL[o.model] ? o.model : DEF_MODEL;
-    const strength = o.strength == null ? 1 : Math.max(0.3, Math.min(1, +o.strength || 1));
+    // 참조 세기: 만화 생성기 기본값과 같은 0.6 (낮을수록 자세·구도가 자유롭고, 높을수록 얼굴이 닮아)
+    const strength = o.strength == null ? 0.6 : Math.max(0.3, Math.min(1, +o.strength || 0.6));
     const refs = o.ref ? [{ b64: await refB64(o.ref, model, o.refTag || ''), type: 'character&style', strength }] : [];
     // 특별 장면은 정밀 참조 한 장(상대만) → 한 장에 5 Anlas. 크기는 노벨AI 보통 크기라 그 밖의 비용은 없어
     const blob = await naiLock(() => naiGen({ model, prompt, neg: join(NEG_PERSON, cleanTags(j.negative)), w, h, chars, refs }, o.signal));
