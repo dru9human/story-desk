@@ -38,7 +38,7 @@ const base = (env, p) =>
 const json = (data, status = 200, more = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...more } });
 const fail = (status, error, extra = {}) => json({ error, ...extra }, status, { "x-local": "1" });
-const kindOf = (url) => (url.searchParams.get("kind") === "game" ? "game" : "story"); // 소설(story)과 게임 저장(game)을 따로 보여 준다
+const kindOf = (url) => { const k = url.searchParams.get("kind"); return k === "game" || k === "draft" ? k : "story"; }; // 소설(story)·게임 저장(game)·세계 만들기 초안(draft)을 따로 보여 준다
 const clamp = (v, lo, hi, def) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : def);
 
 async function digest(s) {

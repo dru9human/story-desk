@@ -128,7 +128,30 @@
     return g;
   }
   const stageOf = (cid) => D.stageOf(R(cid).aff, R(cid).lover);
-  const timeText = () => G.day + '일째 · ' + D.SLOTS[G.slot] + (G.free ? '' : (G.day >= D.DAYS ? ' · ' + D.FEST.e + ' ' + D.FEST.short + ' 날' : ' · ' + D.FEST.short + '까지 ' + (D.DAYS - G.day) + '일'));
+  // 행사가 여러 개인 세계 (D.EVENTS): 그날 밤 AI가 설명대로 사건을 펼치고, 마지막 행사가 끝나도 계속돼
+  const evMode = () => Array.isArray(D.EVENTS);
+  const evToday = () => (evMode() ? D.EVENTS.filter((e) => e.day === G.day) : []);
+  const evNext = () => (evMode() ? D.EVENTS.find((e) => e.day >= G.day) || null : null);
+  const evLast = () => (evMode() && D.EVENTS.length ? D.EVENTS[D.EVENTS.length - 1].day : 0);
+  // 예전 방식(아비스-7, 예전에 만든 세계): 마지막 날 밤엔 모두 축제에 모이고, 끝나면 엔딩
+  const festNight = () => !evMode() && !G.free && G.day >= D.DAYS && G.slot === 2;
+  function evTag(html) {
+    if (!evMode() && G.free) return '';
+    if (!evMode()) return G.day >= D.DAYS ? ' · ' + (html ? '<span class="gold-t">' + D.FEST.e + ' ' + esc(D.FEST.short) + ' 날</span>' : D.FEST.e + ' ' + D.FEST.short + ' 날') : (html ? ' <small>· ' + esc(D.FEST.short) + '까지 ' + (D.DAYS - G.day) + '일</small>' : ' · ' + D.FEST.short + '까지 ' + (D.DAYS - G.day) + '일');
+    const t = evToday()[0];
+    if (t) return ' · ' + (html ? '<span class="gold-t">' + t.e + ' ' + esc(t.n) + ' 날</span>' : t.e + ' ' + t.n + ' 날');
+    const n = evNext();
+    return n ? (html ? ' <small>· ' + esc(n.n) + '까지 ' + (n.day - G.day) + '일</small>' : ' · ' + n.n + '까지 ' + (n.day - G.day) + '일') : '';
+  }
+  // 대화 AI에게 알려 줄 행사 이야기
+  function evNow() {
+    if (!evMode()) return '';
+    const t = evToday();
+    if (t.length) return G.slot === 2 ? ' 오늘 밤은 ' + t.map((e) => '「' + e.n + '」' + (e.d ? '(' + e.d + ')' : '')).join(', ') + ' 행사 날이야. 이 행사의 사건을 지금 이야기 속에서 자연스럽게 펼쳐 줘.' : ' 오늘 밤에는 ' + t.map((e) => '「' + e.n + '」').join(', ') + ' 행사가 있어.';
+    const n = evNext();
+    return n ? ' ' + n.n + '까지 ' + (n.day - G.day) + '일 남았어.' : '';
+  }
+  const timeText = () => G.day + '일째 · ' + D.SLOTS[G.slot] + evTag(false);
 
   /* ───────── 서버 ───────── */
   async function call(path, opts) {
@@ -364,6 +387,7 @@
     if (G.meet) nowTxt += ' 이번 때(' + D.SLOTS[G.slot] + ')에 ' + iga(ME()) + ' 나눈 대화: ' + (G.slotTalk || 0) + '번.';
     if (G.meet && G.meet.place === 'festival') nowTxt += ' 오늘은 「' + D.FEST.n + '」 날 밤이야. ' + D.FEST.night;
     if (G.meet && G.meet.place === 'room') nowTxt += ' ' + c.n + iga(c.n).slice(c.n.length) + ' ' + ME() + '의 방에 찾아왔어.';
+    nowTxt += evNow();
     blocks.push('[지금]\n' + nowTxt);
     if (r.pins.length) blocks.push('[고정 메모] (절대 잊지 마)\n' + r.pins.map((p) => '- ' + p.t).join('\n'));
     if (r.notes.trim()) blocks.push('[기억 노트] (예전에 있었던 일)\n' + r.notes.trim());
@@ -423,7 +447,8 @@
     blocks.push('[네가 아는 것] (' + iga(ME()) + ' 물으면 힌트로 조금씩만)\n' + know);
     let nowTxt = G.day + '일째 ' + D.SLOTS[G.slot] + ' · ' + P.n + ' (' + P.d + '). 이번 수다에서 ' + iga(ME()) + ' 말한 횟수: ' + (G.meet ? G.meet.talk : 0) + '/' + D.XTALK_MAX + '.';
     if (G.lover) nowTxt += ' ' + eunneun(ME()) + ' 지금 ' + C(G.lover).n + josa(C(G.lover).n, '과', '와').slice(C(G.lover).n.length) + ' 사귀는 중이야.';
-    if (!G.free && G.day < D.DAYS) nowTxt += ' ' + D.FEST.n + '까지 ' + (D.DAYS - G.day) + '일 남았어.';
+    if (evMode()) nowTxt += evNow();
+    else if (!G.free && G.day < D.DAYS) nowTxt += ' ' + D.FEST.n + '까지 ' + (D.DAYS - G.day) + '일 남았어.';
     blocks.push('[지금]\n' + nowTxt);
     if (r.pins.length) blocks.push('[고정 메모] (절대 잊지 마)\n' + r.pins.map((p) => '- ' + p.t).join('\n'));
     if (r.notes.trim()) blocks.push('[기억 노트] (예전에 있었던 일)\n' + r.notes.trim());
@@ -526,7 +551,7 @@
 
   /* ───────── 시간·일정 ───────── */
   function whereIs(cid) {
-    if (!G.free && G.day >= D.DAYS && G.slot === 2) return isX(cid) ? null : 'festival';
+    if (festNight()) return isX(cid) ? null : 'festival';
     const c = C(cid);
     if (isX(cid)) return c.at[G.slot] || null;
     const roll = hash(G.id + ':' + cid + ':' + G.day + ':' + G.slot) % 100;
@@ -573,15 +598,23 @@
     const lost = decay();
     startDay();
     touch();
-    if (!G.free && ended >= D.DAYS) { flush(); return finale(); }
+    if (!evMode() && !G.free && ended >= D.DAYS) { flush(); return finale(); }
+    const askEnd = evMode() && !G.endAsked && D.EVENTS.length && ended >= evLast();
+    if (askEnd) G.endAsked = true;
     const lostTxt = lost.length ? '<p class="hint">한동안 못 본 ' + lost.map((c) => C(c).n).join('·') + iga(C(lost[lost.length - 1]).n).slice(C(lost[lost.length - 1]).n.length) + ' 조금 서운해해. (❤️ -1)</p>' : '';
-    const fest = !G.free && G.day === D.DAYS ? '<p class="gold-t"><b>' + D.FEST.e + ' 오늘 밤은 「' + esc(D.FEST.n) + '」 날이야!</b> 밤에 같이 갈 사람을 골라 봐. ' + esc(D.FEST.short) + '에서 하는 고백은 더 잘 받아들여져.</p>' : '';
-    const box = K.modal('<h2>🌙 ' + ended + '일째 끝</h2><div class="drows">' + rows + '</div>' + lostTxt + fest + '<div class="mbtns"><button class="btn main" data-a="go">☀️ ' + G.day + '일째 아침으로</button></div>', { box: 'small dayend' });
+    const evs = evMode() ? evToday() : [];
+    const fest = evs.length ? evs.map((e) => '<p class="gold-t"><b>' + e.e + ' 오늘 밤은 「' + esc(e.n) + '」!</b> ' + esc(e.d || '') + '</p>').join('')
+      : askEnd ? '<p class="gold-t"><b>마지막 행사까지 끝났어.</b> 엔딩을 볼 수도 있고, 이대로 계속 지낼 수도 있어. (엔딩은 나중에 ⚙️ 설정에서도 볼 수 있어)</p>'
+      : !evMode() && !G.free && G.day === D.DAYS ? '<p class="gold-t"><b>' + D.FEST.e + ' 오늘 밤은 「' + esc(D.FEST.n) + '」 날이야!</b> 밤에 같이 갈 사람을 골라 봐. ' + esc(D.FEST.short) + '에서 하는 고백은 더 잘 받아들여져.</p>' : '';
+    const box = K.modal('<h2>🌙 ' + ended + '일째 끝</h2><div class="drows">' + rows + '</div>' + lostTxt + fest + '<div class="mbtns">' + (askEnd ? '<button class="btn" data-a="end">📖 엔딩 보기</button>' : '') + '<button class="btn main" data-a="go">☀️ ' + G.day + '일째 아침으로' + (askEnd ? ' (계속하기)' : '') + '</button></div>', { box: 'small dayend' });
     box.querySelector('[data-a=go]').onclick = () => { K.closeModal(); showMap(); };
+    const eb = box.querySelector('[data-a=end]');
+    if (eb) eb.onclick = () => { K.closeModal(); flush(); finale(); };
     flush();
   }
   function finale() {
     G.finished = true;
+    if (evMode()) G.endAsked = true;
     touch();
     if (G.lover) showEnding(G.lover, true);
     else showEnding(null, true);
@@ -639,6 +672,7 @@
     useWorld(null);
     screen('title');
     $('#bWorld').innerHTML = window.WORLD && window.WORLD.hasDraft() ? '🌍 세계 이어서 만들기' : '🌍 새 세계 만들기 <small>내 캐릭터로</small>';
+    if (window.WORLD && !window.WORLD.hasDraft() && pass) window.WORLD.remoteDraft().then((d) => { if (d && !$('#title').hidden) $('#bWorld').innerHTML = '🌍 세계 이어서 만들기 <small>다른 기기에서 쓰던 것</small>'; });
     $('#tFaces').innerHTML = D.LI.map((c) => '<figure><img src="' + img(c + '_h') + '" alt=""><figcaption>' + C(c).n + '<small>' + C(c).sp + ' · ' + C(c).role + '</small></figcaption></figure>').join('');
     $('#saveList').innerHTML = '<p class="dim">저장 목록 불러오는 중…</p>';
     await refreshSaves();
@@ -707,9 +741,9 @@
     if (!G) return;
     screen('map');
     $('#map').style.backgroundImage = D.ART ? 'linear-gradient(rgba(4, 12, 26, .7), rgba(4, 12, 26, .92)), url(' + img(D.places[D.MAP[0]].bg) + ')' : '';
-    $('#mWhen').innerHTML = '<b>' + G.day + '일째</b> · ' + ['☀️ 아침', '🌤️ 낮', '🌙 밤'][G.slot] + (G.free ? '' : G.day >= D.DAYS ? ' · <span class="gold-t">' + D.FEST.e + ' ' + esc(D.FEST.short) + ' 날</span>' : ' <small>· ' + esc(D.FEST.short) + '까지 ' + (D.DAYS - G.day) + '일</small>');
+    $('#mWhen').innerHTML = '<b>' + G.day + '일째</b> · ' + ['☀️ 아침', '🌤️ 낮', '🌙 밤'][G.slot] + evTag(true);
     $('#mAlbum').hidden = !(G.album && G.album.length);
-    const fest = !G.free && G.day >= D.DAYS && G.slot === 2;
+    const fest = festNight();
     // 장소
     const list = fest ? ['festival'] : D.MAP;
     $('#mPlaces').innerHTML = list.map((p) => {
@@ -1004,7 +1038,8 @@
           const sl = D.SLOTS[G.slot];
           r.log.push({ r: 'sys', t: '[' + G.day + '일째 ' + sl + ' · ' + D.places[m.place].n + ']' });
           r.log.push({ r: 'note', k: 'time', t: '🕐 시간이 흘러 ' + iga(sl) + ' 됐어' });
-          if (!G.free && G.day >= D.DAYS && G.slot === 2 && m.place !== 'festival') {
+          if (G.slot === 2 && evMode() && evToday().length) r.log.push({ r: 'note', k: 'time', t: evToday().map((e) => e.e + ' 오늘 밤은 「' + e.n + '」!').join(' ') });
+          if (festNight() && m.place !== 'festival') {
             m.ended = true;
             r.log.push({ r: 'note', k: 'time', t: D.FEST.e + ' ' + D.FEST.n + ' 밤이 됐어! 🚪 자리 뜨기를 누르고 같이 갈 사람을 골라 봐' });
           }
@@ -1612,7 +1647,7 @@
       '<div class="meref"><div class="refpic small" id="setMeRefPic"><span>🖼️</span></div><div><b>내 그림</b><p class="hint">넣어 두면 둘 다 나오는 장면을 상대 그림 + 내 그림 두 장으로 그려 (한 장에 10 Anlas). 없으면 내 모습은 글로만 그려 (5 Anlas).</p>' +
       '<div class="mbtns left"><label class="btn ghost small">' + ((G.world ? G.world.me.ref : a.meRef) ? '바꾸기' : '내 그림 넣기') + '<input type="file" accept="image/*" id="setMeRef" hidden></label>' + ((G.world ? G.world.me.ref : a.meRef) ? '<button class="btn ghost small" id="setMeRefDel">빼기</button>' : '') + '</div></div></div>' +
       '<p class="hint">' + (provs.includes('grok') ? '✍️ 그림 프롬프트는 그록이 써.' : '그록 키(XAI_KEY)가 없어서 그림 프롬프트는 노벨AI 글 AI가 대신 써.') + '</p>' +
-      (G.world ? '<h3>🌍 이 세계</h3><div class="mbtns left"><button class="btn ghost" id="setArt">🎨 그림 보기·다시 만들기</button></div>' : '') +
+      (G.world ? '<h3>🌍 이 세계</h3><div class="mbtns left"><button class="btn ghost" id="setArt">🎨 그림 보기·다시 만들기</button>' + (evMode() ? '<button class="btn ghost" id="setEnd">📖 지금 엔딩 보기</button>' : '') + '</div>' : '') +
       '<h3>💾 저장</h3><div class="mbtns left"><button class="btn ghost" id="setExport">백업 파일로 내보내기</button><label class="btn ghost">백업 파일 불러오기<input id="setImport" type="file" accept=".json,application/json" hidden></label></div>' +
       '<h3>🏠 처음으로</h3><div class="mbtns left"><button class="btn ghost" id="setTitle">처음 화면으로</button><button class="btn danger" id="setNew">' + (G.world ? '같은 세계로 처음부터' : '새 여름 시작') + '</button></div>' +
       '<div class="verbox"><b>버전</b> V' + esc(BUILD.version) + ' <small class="dim">' + (BUILD.updated ? esc(releasedAt(BUILD.updated)) + ' 업데이트' : '') + '</small><p class="hint" id="verStatus">사이트에 더 새 버전이 있는지 보는 중…</p><button type="button" class="btn small" id="verReload" hidden>새 버전 받기</button></div>' +
@@ -1646,6 +1681,7 @@
     const mdel = box.querySelector('#setMeRefDel');
     if (mdel) mdel.onclick = () => { if (G.world) G.world.me.ref = ''; else a.meRef = ''; touch(); K.closeModal(); settingsModal(); };
     if (box.querySelector('#setArt')) box.querySelector('#setArt').onclick = () => { K.closeModal(); flush(); window.WORLD.manage(G.world); };
+    if (box.querySelector('#setEnd')) box.querySelector('#setEnd').onclick = () => { K.closeModal(); flush(); finale(); };
     box.querySelector('#setBudget').onclick = () => { BUDGET = 20000; try { localStorage.removeItem('ab_budget'); } catch (e) { } K.toast('기억 공간을 20,000자로 되돌렸어', '', 2000); };
     box.querySelector('#setExport').onclick = () => {
       const blob = new Blob([JSON.stringify(G)], { type: 'application/json' });

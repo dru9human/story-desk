@@ -354,3 +354,10 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 #sName .memtip { font-size: 12px; opacity: .7; }
 .verbox { margin-top: 14px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .12); }
 .verbox .hint { margin: 4px 0 6px; }
+/* 🎆 행사 목록 (세계 만들기 2단계) */
+.erow { display: grid; grid-template-columns: 56px auto 46px minmax(0, 1fr) 36px; gap: 6px; align-items: center; margin-bottom: 8px; width: 100%; box-sizing: border-box; }
+.erow > * { min-width: 0; }
+.erow input { width: 100%; box-sizing: border-box; }
+.erow .ed { grid-column: 1 / -1; width: 100%; box-sizing: border-box; }
+.erow .eunit { font-size: 13px; color: #9fc3e3; white-space: nowrap; }
+.erow .eday { width: 100%; box-sizing: border-box; }
