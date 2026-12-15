@@ -1172,7 +1172,7 @@
       { bg: bgs[1 % bgs.length], faces: 'li', t: '요즘 자꾸 눈에 밟히는 사람들.' },
     ];
     if (XLI.length) pages.push({ bg: bgs[2 % bgs.length], faces: 'x', t: '그리고 ' + home + '의 수다쟁이들.<br>이 사람들한테 말을 걸면 <b>소문</b>이나 <b>좋아하는 것</b> 같은 힌트를 얻을 수 있다. 수다는 시간이 안 흐른다.' });
-    pages.push({ bg: 'bg_fest', last: true, t: '<b>하루는 아침·낮·밤 세 번.</b> 장소를 고르거나 사람을 찾아가서 마음껏 이야기하자.<br>말은 자유롭게, 🎭를 누르면 행동이 된다. 막히면 노란 추천 대답을 누르면 된다.<br>마음이 충분히 쌓이면(❤️ 70) 💌 고백할 수 있다. 하지만 85는 넘어야 받아 준다.<br>특별한 순간엔 📸 그림이 그려진다.' });
+    pages.push({ bg: 'bg_fest', last: true, t: '<b>시간은 대화를 따라 흘러.</b> 장소를 고르거나 사람을 찾아가서 마음껏 이야기하자.<br>말은 자유롭게, 🎭를 누르면 행동이 된다. 막히면 노란 추천 대답을 누르면 된다.<br>마음이 충분히 쌓이면(❤️ 70) 💌 고백할 수 있다. 하지만 85는 넘어야 받아 준다.<br>특별한 순간엔 📸 그림이 그려진다.' });
     return {
       TITLE: W.title, WORLD: world, ME: { n: me, sp: '', look: W.me.look || '' }, HOME: home,
       FEST: { n: W.fest.n, short: fs, e: W.fest.e || '🎆', night: (W.fest.d ? W.fest.d + ' ' : '') + '둘이 같이 ' + eul(fs) + ' 즐기고 있어.' },

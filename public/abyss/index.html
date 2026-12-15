@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="1.27.0" data-updated="2026-12-15T11:40:00+09:00">
+<html lang="ko" data-version="1.28.0" data-updated="2026-12-15T15:37:00+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -9,7 +9,7 @@
 <title>아비스-7의 여름</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../base.css">
-<link rel="stylesheet" href="game.css?v=17">
+<link rel="stylesheet" href="game.css?v=18">
 </head>
 <body>
 
@@ -77,8 +77,10 @@
     </div>
     <div id="mPlaces" class="places"></div>
     <div id="mPeople" class="people" hidden></div>
-    <div class="maprow">
-      <button id="mRest" class="btn ghost">🛏️ 내 방에서 쉬기 <small>(시간 넘기기)</small></button>
+    <div class="maprow" id="mRow">
+      <button id="mRoom" class="btn ghost">🛏️ 내 방</button>
+      <button id="mSkip" class="btn ghost">⏩ 다음 때로</button>
+      <button id="mSleep" class="btn ghost">🌙 자고 내일 아침으로</button>
     </div>
   </div>
 </section>
@@ -151,8 +153,8 @@
 
 <script src="../kit.js"></script>
 <script src="../vendor/fflate.js"></script>
-<script src="data.js?v=6"></script>
-<script src="world.js?v=25"></script>
-<script src="game.js?v=27"></script>
+<script src="data.js?v=7"></script>
+<script src="world.js?v=26"></script>
+<script src="game.js?v=28"></script>
 </body>
 </html>
