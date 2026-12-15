@@ -424,3 +424,9 @@ select { font: inherit; color: #eaf6ff; background: rgba(4, 16, 32, .85); border
 .affed { width: 72px; padding: 2px 6px; font-size: 15px; font-weight: 700; color: #ffb3c7; text-align: center; border-radius: 8px; }
 #memBody textarea { width: 100%; box-sizing: border-box; }
 textarea.inner { display: block; line-height: 1.55; font-size: 15px; resize: vertical; }
+/* 🖼️ 레퍼런스 바꾸기 */
+.gname .refb { margin-left: auto; }
+.gname .refb + .tagb { margin-left: 0; }
+.refview { text-align: center; margin: 6px 0 4px; min-height: 60px; display: flex; align-items: center; justify-content: center; }
+.refview img { max-width: 100%; max-height: 46vh; border-radius: 12px; background: #fff; }
+.refgo { display: flex; flex-direction: column; gap: 2px; background: rgba(255, 211, 107, .1); border: 1px solid rgba(255, 211, 107, .45); border-radius: 10px; padding: 8px 10px; margin: 6px 0; }

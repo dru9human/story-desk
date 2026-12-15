@@ -1514,7 +1514,7 @@
         ? '<b>' + n + '장 골랐어</b> <small class="dim">그림이나 이름을 눌러서 골라</small><span class="gselb"><button type="button" class="mini" data-sel="all">전체</button><button type="button" class="mini" data-sel="none">해제</button><button type="button" class="mini" data-sel="cancel">그만</button><button type="button" class="btn main small" data-sel="go"' + (n ? '' : ' disabled') + '>🔄 다시 그리기</button></span>'
         : '<button type="button" class="btn ghost small" data-sel="lab">🧪 표정 고쳐 그리기</button><button type="button" class="btn ghost small" data-sel="start">☑️ 여러 장 골라서 다시 그리기</button>') + '</div>');
     }
-    const tagB = (id) => '<button type="button" class="mini tagb" data-tags="' + id + '">🏷️ 태그</button>';
+    const tagB = (id) => '<button type="button" class="mini refb" data-ref="' + id + '">🖼️ 레퍼런스</button><button type="button" class="mini tagb" data-tags="' + id + '">🏷️ 태그</button>';
     rows.push('<div class="grow"><div class="gname"><b>' + esc(W.me.n || '나') + '</b><small>주인공</small>' + tagB('me') + '</div><div class="gthumbs"><span class="dim gnote">특별 장면에 같이 나올 때 이 태그로 그려</span></div></div>');
     W.chars.forEach((ch) => {
       rows.push('<div class="grow"><div class="gname" data-rowsel="' + ch.id + '" style="--c:' + (ch.color || '#fff') + '"><b>' + esc(ch.n) + '</b><small>' + (ch.role === 'x' ? '조연' : '연애 상대') + '</small>' + tagB(ch.id) + '</div><div class="gthumbs">' +
@@ -1961,10 +1961,10 @@
       K.toast('🔄 ' + (jobs.length + extraEmos.length) + '장 다시 그리는 중', '', 2200);
     };
   }
-  async function redo(W, name) {
+  async function redo(W, name, sure) {
     const j = jobsOf(W).find((x) => x.name === name);
     if (!j) return;
-    if (j.kind === 'base' && W.chars.some((c) => c.id === j.cid) && MOODS.some((m) => W.art[j.cid + '_' + m.m])) {
+    if (!sure && j.kind === 'base' && W.chars.some((c) => c.id === j.cid) && MOODS.some((m) => W.art[j.cid + '_' + m.m])) {
       if (!(await K.confirm('기본 그림을 다시 만들면 표정 ' + MOODS.length + '개도 새 그림에 맞춰 다시 만들어' + (emoModeOf(W) === 'aug' ? ' (표정은 무료).' : emoModeOf(W) === 'paint' ? ' (얼굴 위치를 다시 확인한 뒤에 그려).' : ' (표정은 새로 그려서 장당 ' + REF_ANLAS + ' Anlas).'), '다시 만들기', '취소'))) return;
     }
     const k = W.art[name];
@@ -1976,6 +1976,60 @@
     gen.stop = false;
     drawGen();
     pump();
+  }
+  // 🖼️ 레퍼런스 그림 보기·바꾸기·빼기 (세계를 만든 뒤에도). 인물은 바꾼 그림으로 기본 그림을 다시 그릴 수 있어
+  function editRef(W, who, was) {
+    const me = who === 'me', x = me ? W.me : charOf(W, who);
+    if (!x) return;
+    let changed = !!was;
+    const emoCost = () => { const md = emoModeOf(W); return md === 'aug' ? '표정은 무료로 다시' : md === 'paint' ? '표정은 얼굴 위치를 다시 확인한 뒤에 고쳐 그려' : '표정 ' + MOODS.length + '장은 장당 ' + REF_ANLAS + ' Anlas'; };
+    const draw = async (busy) => {
+      const k = x.ref, u = k ? urlOf(W.id, k) || (await ensure(W.id, k).catch(() => '')) : '';
+      const styleSrc = !me && W.styleFrom === x.id;
+      const html = '<h2>🖼️ ' + esc(x.n || '나') + ' 레퍼런스</h2>' +
+        '<div class="refview">' + (u ? '<img src="' + u + '" alt="">' : '<span class="dim">아직 레퍼런스가 없어' + (me ? '' : '. 지금은 글과 태그로만 그려') + '</span>') + '</div>' +
+        '<p class="hint small">' + (me ? '특별 장면에 ' + esc(x.n || '나') + '도 같이 나올 때 이 그림을 참조로 그려 (한 장에 +' + REF_ANLAS + ' Anlas).'
+          : '기본 그림(서 있는 그림)은 이 그림을 정밀 참조로 따라 그려. 표정과 특별 장면은 기본 그림을 참조하니까, 기본 그림을 다시 그리면 다 따라 바뀌어.') + '</p>' +
+        (styleSrc ? '<p class="warn small">⚠️ 이 인물 그림이 이 세계의 그림체 기준이야. 바꾸면 앞으로 그리는 장소·인물 그림체도 따라 바뀌어 (이미 그린 장소는 다시 그려야 바뀜).' + (k ? ' 빼면 그림체 기준이 없어져.' : '') + '</p>' : '') +
+        (!me && changed ? '<div class="refgo"><b>' + (k ? '새 레퍼런스로' : '레퍼런스 없이') + ' 기본 그림을 다시 그릴까?</b><small class="dim">기본 그림 약 ' + baseAnlas(W, x) + ' Anlas · ' + emoCost() + '</small></div>' : '') +
+        (busy ? '<p class="gnow"><i class="spin"></i> 올리는 중…</p>' : '') +
+        '<div class="mbtns">' +
+        (!me && changed ? '<button type="button" class="btn main" data-a="redo">🔄 기본 그림 다시 그리기</button>' : '') +
+        '<label class="btn ' + (!me && changed ? 'ghost' : 'main') + '">' + (k ? '바꾸기' : '그림 넣기') + '<input type="file" accept="image/*" data-a="file" hidden></label>' +
+        (k ? '<button type="button" class="btn ghost" data-a="del">빼기</button>' : '') +
+        '<button type="button" class="btn ghost" data-a="x">' + (!me && changed ? '나중에' : '닫기') + '</button></div>';
+      if (!box.isConnected) return;
+      box.innerHTML = html;
+      box.querySelector('[data-a=file]').onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        await draw(true);
+        try {
+          const old = x.ref, nk = await putRef(W.id, 'ref_' + (me ? 'me' : x.id), f);
+          x.ref = nk;
+          if (old && old !== nk) drop(W.id, old);
+          changed = true;
+          A().touch();
+          K.toast('🖼️ ' + esc(x.n || '나') + ' 레퍼런스를 바꿨어', 'good', 1800);
+        } catch (er) { K.toast(esc(errMsg(er)), 'bad', 4000); }
+        draw();
+      };
+      const del = box.querySelector('[data-a=del]');
+      if (del) del.onclick = async () => {
+        if (!(await K.confirm(esc(x.n || '나') + '의 레퍼런스를 뺄까?' + (me ? '' : '<br><small class="dim">빼고 기본 그림을 다시 그리면 글과 🏷️ 태그만 보고 그려. 태그에 생김새가 잘 적혀 있는지 확인해 줘.</small>'), '빼기', '취소'))) { editRef(W, who, changed); return; }
+        const old = x.ref;
+        x.ref = '';
+        if (old) drop(W.id, old);
+        changed = true;
+        A().touch();
+        editRef(W, who, true); // 확인 창이 이 창을 닫아서 다시 열어
+      };
+      const go = box.querySelector('[data-a=redo]');
+      if (go) go.onclick = () => { K.closeModal(); redo(W, x.id + '_n', true); K.toast('🔄 ' + esc(x.n) + ' 기본 그림을 다시 그리는 중', '', 2200); };
+      box.querySelector('[data-a=x]').onclick = () => { K.closeModal(); drawGen(); };
+    };
+    const box = K.modal('<p class="dim">…</p>', { box: 'small' });
+    draw();
   }
   // 그림 태그 고치기 (노벨AI에 그대로 들어가는 영어 태그)
   function editTags(W, who) {
@@ -2007,6 +2061,8 @@
       if (gen && gen.lab) { labClick(e); return; }
       const tb = e.target.closest('[data-tags]');
       if (tb && gen) { editTags(gen.W, tb.dataset.tags); return; }
+      const rb = e.target.closest('[data-ref]');
+      if (rb && gen) { editRef(gen.W, rb.dataset.ref); return; }
       const sb = e.target.closest('[data-sel]');
       if (sb && gen) { selAction(sb.dataset.sel); return; }
       const rs = e.target.closest('[data-rowsel]');
