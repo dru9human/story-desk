@@ -23,8 +23,15 @@
     { m: 'w', n: '걱정', e: 'worried', x: '', g: 'worried, furrowed brow, frown' },
     { m: 'a', n: '화남', e: 'angry', x: '', g: 'angry, frown, annoyed' },
   ];
-  // 표정을 새로 그릴 때 기본 그림을 참조로 넣는 세기 (얼굴은 닮게, 표정은 바뀌게)
-  const EMO_REF = 0.75;
+  // 표정 '새로 그리기'의 감정 프롬프트 (기본 프롬프트에 그대로, 가중치 2::…:: 포함). 플레이어가 노벨AI에서 직접 해 보고 잘 나온 것
+  const MOOD_P = {
+    h: 'bright smile, laughing, happy expression, cheerful face, open mouth, 2::+++::',
+    b: '2::blushing, embarrassed, averted gaze, shy smile, @_@::, 1.8::fingers touching, fidgeting, holding cheeks::',
+    s: '2::teary eyes, downcast gaze, trembling lips::, 1.8::drooped shoulders, sniffle, wiping tears with hands::',
+    o: '2::surprised, wide eyes, open mouth, raised eyebrows::, 1.8::sudden motion, startled posture, ^^^::',
+    w: '2::scared, pale face, wide eyes, trembling pupils, open mouth, shivering, horrified, tears::',
+    a: '2::angry, furrowed brow, gritted teeth, glaring, vein popping, intense stare, shouting::',
+  };
   // 표정 그리는 방법: 'paint' 얼굴만 고쳐 그리기(인페인팅) / 'gen' 새로 그리기(기본 그림 참조, 장당 5 Anlas) / 'aug' 감정 바꾸기(무료). 예전 세계는 감정 바꾸기
   const emoAug = (W) => (W.emoMode ? W.emoMode === 'aug' : true);
   // 노벨AI 그림 모델 (노벨AI 웹 화면과 같은 기본값)
@@ -82,6 +89,15 @@
     x.tags = own.filter((t) => !GENDER_RE.test(t) && t.toLowerCase() !== 'adult').join(', ');
   }
   const charOf = (W, id) => (W.chars || []).find((c) => c.id === id) || null;
+  // 가중치(2::…::)는 그대로 두고 다듬기: 붙여 넣다 생긴 링크 모양을 풀고, 아이처럼 보이는 태그·칸 나누는 태그는 'adult'로 바꿈
+  function weightSafe(v) {
+    const t = cleanTags(String(v == null ? '' : v).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'));
+    return t.split(', ').map((x) => {
+      const m = x.match(/^(-?\d+(?:\.\d+)?::)?(.*?)(::)?$/), core = m ? m[2] : x;
+      return MINOR_RE.test(core) || PANEL_RE.test(core) ? (m ? (m[1] || '') + 'adult' + (m[3] || '') : 'adult') : x;
+    }).filter(Boolean).join(', ');
+  }
+  const moodPrompt = (W, m) => weightSafe((W.moodP && W.moodP[m]) || MOOD_P[m] || '');
   function errMsg(e) { return e && e.message ? e.message : String(e || '알 수 없는 문제'); }
 
   /* ───────── 그림 보관 (서버 + 브라우저 캐시) ───────── */
@@ -523,9 +539,9 @@
 
   const SCENE_SYS = [
     'You direct ONE illustration of a special moment in a dating-sim game, written as a NovelAI Diffusion prompt. Return ONLY one JSON object:',
-    '{"orient":"landscape","both":false,"base":"","partner":"","me":"","partner_negative":"","me_negative":"","negative":"","caption":""}',
+    '{"orient":"landscape","both":false,"pov":false,"template":"","base":"","partner":"","me":"","partner_negative":"","me_negative":"","negative":"","caption":""}',
     '- Read the recent dialogue and the moment, and draw exactly what is happening right now, in this place and time of day.',
-    '- Draw ONE single picture of this exact moment in third person, like a still frame from an animated film. Never split it into panels: no comic, manga, 4koma, panels, multiple views or sequence tags. When the moment involves both of them (pushing, hugging, kissing, holding hands, carrying, leaning on each other ...), show both: set "both": true and write "me". When the partner is alone in the moment (blushing at a word, laughing ...), show only the partner. Use a first-person POV ("pov") only when redraw.request asks for it.',
+    '- Draw ONE single picture of this exact moment in third person, like a still frame from an animated film. Never split it into panels: no comic, manga, 4koma, panels, multiple views or sequence tags. When the moment involves both of them (pushing, hugging, kissing, holding hands, carrying, leaning on each other ...), show both: set "both": true and write "me". When the partner is alone in the moment (blushing at a word, laughing ...), show only the partner. Use a first-person POV ("pov") only when redraw.request asks for it or an interaction template is first-person.',
     '- The partner always gets a reference picture; the player gets one only when me.has_reference_picture is true, otherwise the player is drawn from tags alone. Give the player clear tags that look different from the partner (species, colors, outfit) and put the action in each character\'s own tags (e.g. partner: "falling backward"; me: "pushing").',
     '- partner_negative / me_negative: when both are in the picture, list the OTHER character\'s distinctive features that must not appear on this one (ears, gloves, accessories, clothes, colors), so their features do not swap. "" when only the partner is shown.',
     '- base: camera and composition, the action, place and background, lighting and time of day, mood. Tags only.',
@@ -537,6 +553,7 @@
     '- caption: a short Korean caption for the photo album (at most 20 characters), e.g. "관측창에서 첫 키스".',
     '- negative: extra things to avoid for this picture, or "".',
     '- All prompt fields are comma-separated English tags.',
+    '- interaction_templates (when given): prompt templates the player tested for romantic interactions (head pat, hand holding, hug, kiss ...). If this moment is one of them, set "template" to its name and build the picture from it: put its tags into "base" exactly, keeping weights like 2::...:: and its camera words (POV, first-person perspective ...), only changing gendered words (female/male/girl/boy) to fit the real partner and player; still write the partner\'s gender, appearance and expression in "partner". If the template camera is first-person (POV, first person, viewer), set "pov": true and "both": false: the player is the viewer and appears only as hands, arms or body edge, never as a full second person. If the template has "player" tags, set "both": true and put those tags into "me" instead. Otherwise "template": "" and "pov": false.',
     '- If "redraw" is given, the player wants this picture drawn again: follow redraw.request exactly, even when it means showing both characters (then set "both": true and write "me") or another camera. Keep the parts of redraw.previous_prompt that the request does not change.',
   ].join('\n');
 
@@ -695,7 +712,9 @@
     const st = !!styleKey(W);
     W.chars.forEach((c) => { if (c.ref) n += REF_ANLAS; if (st && (!c.ref || c.id !== W.styleFrom)) n += REF_ANLAS; });
     n += (W.places.length + 2) * (st ? REF_ANLAS : 0);
-    if (!emoAug(W)) n += W.chars.length * MOODS.length * (W.emoMode === 'paint' ? paintCostOf(W) : REF_ANLAS);
+    const md = emoModeOf(W);
+    if (md === 'gen') W.chars.forEach((c) => { n += MOODS.length * sheetCost(W, c); });
+    else if (md === 'paint') n += W.chars.length * MOODS.length * paintCostOf(W);
     return n;
   }
   async function store(W, name, blob) {
@@ -708,6 +727,19 @@
     A().touch();
     return k;
   }
+  // 표정 새로 그리기의 정밀 참조: 올린 레퍼런스(시트)가 있으면 그것, 없으면 기본 그림 (그림체 기준이 따로 있으면 그림체도)
+  async function sheetRefs(W, c) {
+    const sk = styleKey(W), refs = [];
+    if (c.ref) {
+      refs.push({ b64: await refB64(await artBlob(W.id, c.ref), W.model, 'char:' + c.ref), type: sk && c.id !== W.styleFrom ? 'character' : 'character&style' });
+      if (sk && c.id !== W.styleFrom) refs.push(await styleRef(W));
+    } else {
+      const rk = W.art[c.id + '_raw'];
+      refs.push({ b64: await refB64(await artBlob(W.id, rk), W.model, 'base:' + rk), type: 'character&style' });
+    }
+    return refs;
+  }
+  const sheetCost = (W, c) => (c.ref && styleKey(W) && c.id !== W.styleFrom ? 2 : 1) * REF_ANLAS;
   async function doJob(W, job, signal, opt) {
     opt = opt || {};
     if (job.kind === 'base') {
@@ -751,10 +783,11 @@
         // 감정 바꾸기: 832×1216(노벨AI 보통 세로 크기)은 1024×1024보다 픽셀이 적어서 오푸스면 무료야
         out = await naiLock(() => naiEmotion(raw, job.mood, signal, opt.extra));
       } else {
-        // 새로 그리기: 기본 그림을 참조로 넣고, 같은 씨앗·같은 구도로 표정만 바꿔서 (참조 한 장이라 5 Anlas)
-        const prompt = join(W.furry ? 'fur dataset' : '', c.gender || '1other', 'solo', c.tags, 'adult', 'upper body', 'front view', 'looking at viewer', job.mood.g, opt.extra, 'simple background', 'white background', W.style);
-        const refs = [{ b64: await refB64(raw, W.model, 'base:' + rk), type: 'character&style', strength: EMO_REF }];
-        out = await naiLock(() => naiGen({ model: W.model, prompt, neg: join(NEG_PERSON, job.mood.ng || ''), w: PORTRAIT[0], h: PORTRAIT[1], refs, seed: W.seed && W.seed[c.id] }, signal));
+        // 새로 그리기 (플레이어가 노벨AI에서 직접 해서 잘 나온 방식):
+        //  기본 프롬프트 = 감정 프롬프트(가중치 그대로) · 캐릭터 칸 = 캐릭터 태그 · 레퍼런스 시트를 정밀 참조로 · 새 시드
+        const prompt = join(W.furry ? 'fur dataset' : '', moodPrompt(W, job.mood.m), weightSafe(opt.extra), 'solo', 'upper body', 'simple background', 'white background', W.style);
+        const refs = await sheetRefs(W, c);
+        out = await naiLock(() => naiGen({ model: W.model, prompt, neg: NEG_PERSON, w: PORTRAIT[0], h: PORTRAIT[1], chars: [{ caption: dedupe(tagList(join(c.gender || '1other', 'adult', c.tags))).join(', '), x: 0.5, y: 0.5 }], refs }, signal));
       }
       const cut = await cutout(out, W.crop[c.id]).catch(async () => ({ blob: await shrink(out, 920, true) }));
       await store(W, job.name, cut.blob);
@@ -1375,12 +1408,12 @@
     if (!el) return;
     const W = { chars: dr.chars, places: dr.places.length ? dr.places : [], styleFrom: dr.styleFrom, me: dr.me };
     const pics = dr.chars.length * (1 + MOODS.length) + dr.places.length + 2;
-    W.emoMode = ['paint', 'gen', 'aug'].includes(dr.emoMode) ? dr.emoMode : 'paint';
+    W.emoMode = ['paint', 'gen', 'aug'].includes(dr.emoMode) ? dr.emoMode : 'gen';
     const an = anlasOf(W);
     el.innerHTML = '<h2>💎 예상</h2><p>그림 <b>' + pics + '장</b> (인물마다 기본 1 + 표정 ' + MOODS.length + ', 장소 ' + (dr.places.length + 2) + ') · 약 <b>' + an + ' Anlas</b>' +
       (an ? ' <small class="dim">(참조 그림 한 장당 ' + REF_ANLAS + ')</small>' : '') +
-      '<br><span class="seg col" id="bEmo"><button type="button" data-em="paint" class="' + (W.emoMode === 'paint' ? 'on' : '') + '">표정: 얼굴만 고쳐 그리기</button><button type="button" data-em="gen" class="' + (W.emoMode === 'gen' ? 'on' : '') + '">표정: 전체를 새로 그리기</button><button type="button" data-em="aug" class="' + (W.emoMode === 'aug' ? 'on' : '') + '">표정: 감정 바꾸기 (무료)</button></span>' +
-      '<br><small class="dim">' + (W.emoMode === 'paint' ? '기본 그림에서 눈·눈썹·입만 다시 그려서 얼굴·옷이 안 바뀌어 (노벨AI 안내로는 오푸스면 무료). 기본 그림을 다 그리면 인물마다 얼굴 위치를 한 번 확인해 줘' : W.emoMode === 'gen' ? '표정은 기본 그림을 참조로 전체를 새로 그려 (장당 ' + REF_ANLAS + ' Anlas, 얼굴이 조금씩 달라질 수 있어)' : '표정은 감정 바꾸기라 오푸스면 무료 (과하게 나오거나 얼굴이 달라질 수 있어)') + ' · 다 그리는 데 약 ' + Math.max(2, Math.round(pics * 12 / 60)) + '분 · 지금 남은 Anlas <span id="bAnlas2">…</span></small></p>' +
+      '<br><span class="seg col" id="bEmo"><button type="button" data-em="gen" class="' + (W.emoMode === 'gen' ? 'on' : '') + '">표정: 새로 그리기 (레퍼런스 시트 참조)</button><button type="button" data-em="paint" class="' + (W.emoMode === 'paint' ? 'on' : '') + '">표정: 얼굴만 고쳐 그리기</button><button type="button" data-em="aug" class="' + (W.emoMode === 'aug' ? 'on' : '') + '">표정: 감정 바꾸기 (무료)</button></span>' +
+      '<br><small class="dim">' + (W.emoMode === 'gen' ? '기본 프롬프트엔 감정 프롬프트, 캐릭터 칸엔 캐릭터 태그를 넣고 레퍼런스 시트를 참조로 새로 그려 (장당 ' + REF_ANLAS + ' Anlas, 몸짓까지 들어가). 감정 프롬프트는 그림 화면에서 고칠 수 있어' : W.emoMode === 'paint' ? '기본 그림에서 눈·눈썹·입만 다시 그려서 얼굴·옷이 안 바뀌어 (표정이 약할 수 있어). 기본 그림을 다 그리면 인물마다 얼굴 위치를 한 번 확인해 줘' : '표정은 감정 바꾸기라 오푸스면 무료 (과하게 나오거나 얼굴이 달라질 수 있어)') + ' · 다 그리는 데 약 ' + Math.max(2, Math.round(pics * 12 / 60)) + '분 · 지금 남은 Anlas <span id="bAnlas2">…</span></small></p>' +
       (hasGrok() ? '<p class="dim small">✍️ 그림 프롬프트는 그록이 써.</p>' : '<p class="warn small">그록 키(XAI_KEY)가 아직 없어서, 그림 프롬프트는 노벨AI 글 AI가 대신 써.</p>');
     anlas('#bAnlas2');
     el.querySelectorAll('#bEmo [data-em]').forEach((b) => (b.onclick = () => { dr.emoMode = b.dataset.em; saveDraft(); cost(); }));
@@ -1449,7 +1482,7 @@
       styleFrom: sf,
       places: places.map((p, i) => ({ id: 'p' + (i + 1), e: (p.e || '📍').slice(0, 4), n: p.n.trim(), d: (p.d || '').trim() })),
       events,
-      emoMode: ['paint', 'gen', 'aug'].includes(dr.emoMode) ? dr.emoMode : 'paint',
+      emoMode: ['paint', 'gen', 'aug'].includes(dr.emoMode) ? dr.emoMode : 'gen',
       fest: lastEv ? { e: lastEv.e, n: lastEv.n, d: lastEv.d } : { e: '🎆', n: '특별한 밤', d: '' }, // 행사 배경 그림 하나 (마지막 행사로)
       art: {}, crop: {}, n: 0, plan: {}, pro: ['', '', ''], ready: false, made: Date.now(),
     };
@@ -1512,7 +1545,7 @@
       const n = gen.sel ? gen.sel.size : 0;
       rows.push('<div class="gsel">' + (gen.selecting
         ? '<b>' + n + '장 골랐어</b> <small class="dim">그림이나 이름을 눌러서 골라</small><span class="gselb"><button type="button" class="mini" data-sel="all">전체</button><button type="button" class="mini" data-sel="none">해제</button><button type="button" class="mini" data-sel="cancel">그만</button><button type="button" class="btn main small" data-sel="go"' + (n ? '' : ' disabled') + '>🔄 다시 그리기</button></span>'
-        : '<button type="button" class="btn ghost small" data-sel="lab">🧪 표정 고쳐 그리기</button><button type="button" class="btn ghost small" data-sel="start">☑️ 여러 장 골라서 다시 그리기</button>') + '</div>');
+        : '<button type="button" class="btn ghost small" data-sel="moods">😀 감정 프롬프트</button><button type="button" class="btn ghost small" data-sel="lab">🧪 표정 고쳐 그리기</button><button type="button" class="btn ghost small" data-sel="start">☑️ 여러 장 골라서 다시 그리기</button>') + '</div>');
     }
     const tagB = (id) => '<button type="button" class="mini refb" data-ref="' + id + '">🖼️ 레퍼런스</button><button type="button" class="mini tagb" data-tags="' + id + '">🏷️ 태그</button>';
     rows.push('<div class="grow"><div class="gname"><b>' + esc(W.me.n || '나') + '</b><small>주인공</small>' + tagB('me') + '</div><div class="gthumbs"><span class="dim gnote">특별 장면에 같이 나올 때 이 태그로 그려</span></div></div>');
@@ -1894,6 +1927,7 @@
   function selAction(a) {
     const W = gen.W;
     if (a === 'lab') return openLab();
+    if (a === 'moods') return editMoods(W);
     if (a === 'start') { gen.selecting = true; gen.sel = new Set(); }
     else if (a === 'cancel') { gen.selecting = false; gen.sel = null; }
     else if (a === 'all') jobsOf(W).forEach((j) => gen.sel.add(j.name));
@@ -1917,15 +1951,16 @@
     const anGen = bases.reduce((n, b) => n + baseAnlas(W, charOf(W, b.cid)), 0) + bgs.length * st;
     const box = K.modal('<h2>🔄 ' + (jobs.length + extraEmos.length) + '장 다시 그리기</h2>' +
       '<p class="hint">' + [bases.length ? '기본 그림 ' + bases.length + '장' : '', emoCount ? '표정 ' + emoCount + '장' + (extraEmos.length ? ' (기본 그림에 맞춰 같이 ' + extraEmos.length + '장)' : '') : '', bgs.length ? '장소 ' + bgs.length + '장' : ''].filter(Boolean).join(' · ') + '</p>' +
-      (emoCount ? '<label class="fl">표정 그리는 방법<span class="seg col" id="rmEmo"><button type="button" data-em="paint">얼굴만 고쳐 그리기</button><button type="button" data-em="gen">전체를 새로 그리기</button><button type="button" data-em="aug">감정 바꾸기 (무료)</button></span></label><p class="hint small" id="rmEmoHint"></p>' : '') +
+      (emoCount ? '<label class="fl">표정 그리는 방법<span class="seg col" id="rmEmo"><button type="button" data-em="gen">새로 그리기 (레퍼런스 시트 참조)</button><button type="button" data-em="paint">얼굴만 고쳐 그리기</button><button type="button" data-em="aug">감정 바꾸기 (무료)</button></span></label><p class="hint small" id="rmEmoHint"></p>' : '') +
       '<label class="fl">이번에만 더 넣을 태그 <small>영어, 쉼표로 · 고른 그림에만 들어가</small><input id="rmExtra" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="예: slight smile, closed mouth"></label>' +
       '<p>예상 약 <b id="rmAn"></b> Anlas <small class="dim">· 지금 남은 Anlas <span id="rmLeft">…</span></small></p>' +
       '<div class="mbtns"><button type="button" class="btn ghost" data-a="x">취소</button><button type="button" class="btn main" data-a="go">🔄 다시 그리기</button></div>', { box: 'small' });
-    let mode = emoModeOf(W) === 'aug' ? 'gen' : emoModeOf(W);
-    const HINT = { paint: '기본 그림에서 눈·눈썹·입만 다시 그려. 얼굴·옷·위치가 안 바뀌어. 인물마다 얼굴 위치를 한 번 확인해야 해.', gen: '기본 그림을 참조로 넣고 그림 전체를 새로 그려. 얼굴이나 옷이 조금씩 달라질 수 있어.', aug: '기본 그림에서 표정만 바꿔. 무료지만 성격에 안 맞게 과하게 나올 수 있어.' };
-    const perOf = () => (mode === 'paint' ? paintCostOf(W) : mode === 'gen' ? REF_ANLAS : 0);
+    let mode = 'gen';
+    const HINT = { paint: '기본 그림에서 눈·눈썹·입만 다시 그려. 얼굴·옷·위치가 안 바뀌지만 표정이 약할 수 있어. 인물마다 얼굴 위치를 한 번 확인해야 해.', gen: '기본 프롬프트엔 감정 프롬프트(😀에서 고칠 수 있어), 캐릭터 칸엔 캐릭터 태그를 넣고 레퍼런스 시트를 참조로 새로 그려. 몸짓까지 들어가.', aug: '기본 그림에서 표정만 바꿔. 무료지만 성격에 안 맞게 과하게 나올 수 있어.' };
+    const emoCids = emos.map((j) => j.cid).concat(extraEmos.map((nm) => nm.split('_')[0]));
+    const genCost = emoCids.reduce((n, id) => n + sheetCost(W, charOf(W, id)), 0);
     const showAn = () => {
-      box.querySelector('#rmAn').textContent = String(anGen + emoCount * perOf());
+      box.querySelector('#rmAn').textContent = String(anGen + (mode === 'gen' ? genCost : mode === 'paint' ? emoCount * paintCostOf(W) : 0));
       box.querySelectorAll('#rmEmo [data-em]').forEach((x) => x.classList.toggle('on', x.dataset.em === mode));
       const h = box.querySelector('#rmEmoHint'); if (h) h.textContent = HINT[mode];
     };
@@ -1965,7 +2000,7 @@
     const j = jobsOf(W).find((x) => x.name === name);
     if (!j) return;
     if (!sure && j.kind === 'base' && W.chars.some((c) => c.id === j.cid) && MOODS.some((m) => W.art[j.cid + '_' + m.m])) {
-      if (!(await K.confirm('기본 그림을 다시 만들면 표정 ' + MOODS.length + '개도 새 그림에 맞춰 다시 만들어' + (emoModeOf(W) === 'aug' ? ' (표정은 무료).' : emoModeOf(W) === 'paint' ? ' (얼굴 위치를 다시 확인한 뒤에 그려).' : ' (표정은 새로 그려서 장당 ' + REF_ANLAS + ' Anlas).'), '다시 만들기', '취소'))) return;
+      if (!(await K.confirm('기본 그림을 다시 만들면 표정 ' + MOODS.length + '개도 새 그림에 맞춰 다시 만들어' + (emoModeOf(W) === 'aug' ? ' (표정은 무료).' : emoModeOf(W) === 'paint' ? ' (얼굴 위치를 다시 확인한 뒤에 그려).' : ' (표정은 새로 그려서 장당 약 ' + sheetCost(W, charOf(W, j.cid)) + ' Anlas).'), '다시 만들기', '취소'))) return;
     }
     const k = W.art[name];
     if (j.kind === 'base') { const rk = W.art[j.cid + '_raw']; delete W.art[j.cid + '_raw']; if (rk) drop(W.id, rk); }
@@ -1976,6 +2011,28 @@
     gen.stop = false;
     drawGen();
     pump();
+  }
+  // 😀 표정 '새로 그리기'에 쓰는 감정 프롬프트 6개 (기본 프롬프트에 그대로 들어가)
+  function editMoods(W) {
+    const box = K.modal('<h2>😀 감정 프롬프트</h2>' +
+      '<p class="hint small">표정을 \'새로 그리기\'로 그릴 때 기본 프롬프트에 그대로 들어가. 캐릭터 태그는 캐릭터 칸에 따로 들어가고, 레퍼런스 시트를 참조로 넣어. 2::…:: 같은 가중치도 그대로 써. 영어 태그로 적어 줘.</p>' +
+      MOODS.map((m) => '<label class="fl">' + m.n + (W.moodP && W.moodP[m.m] ? ' <small>✍️ 고침</small>' : '') + '<textarea data-mp="' + m.m + '" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false">' + esc((W.moodP && W.moodP[m.m]) || MOOD_P[m.m]) + '</textarea></label>').join('') +
+      '<p class="hint small">고친 프롬프트는 다음에 그릴 때부터 들어가. 이미 그린 표정은 ☑️ 여러 장 골라서 다시 그리기로 바꿔 줘.</p>' +
+      '<div class="mbtns"><button type="button" class="btn ghost" data-a="reset">기본값으로</button><button type="button" class="btn main" data-a="x">닫기</button></div>', { box: 'wide' });
+    box.querySelectorAll('[data-mp]').forEach((t) => (t.oninput = () => {
+      if (/[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(t.value)) { K.toast('감정 프롬프트는 영어 태그로 적어 줘', 'bad', 2500); return; }
+      W.moodP = W.moodP || {};
+      const v = t.value.trim();
+      if (!v || v === MOOD_P[t.dataset.mp]) delete W.moodP[t.dataset.mp]; else W.moodP[t.dataset.mp] = v.slice(0, 1200);
+      A().touch();
+    }));
+    box.querySelector('[data-a=reset]').onclick = async () => {
+      if (!(await K.confirm('감정 프롬프트 6개를 기본값으로 되돌릴까?', '되돌리기', '취소'))) { editMoods(W); return; }
+      delete W.moodP;
+      A().touch();
+      editMoods(W);
+    };
+    box.querySelector('[data-a=x]').onclick = () => { K.closeModal(); drawGen(); };
   }
   // 🖼️ 레퍼런스 그림 보기·바꾸기·빼기 (세계를 만든 뒤에도). 인물은 바꾼 그림으로 기본 그림을 다시 그릴 수 있어
   function editRef(W, who, was) {
@@ -2136,8 +2193,10 @@
       partner: o.partner || {}, me: o.me || {}, relationship: o.stage || '', recent_dialogue: (o.recent || []).slice(-14), moment: o.note || '(지금 이 순간을 그림으로)',
     };
     if (o.ask) info.redraw = { request: String(o.ask).slice(0, 400), previous_prompt: o.prev || null };
+    const tpl = (o.interactions || []).filter((t) => t && t.n && t.p).slice(0, 24);
+    if (tpl.length) info.interaction_templates = tpl.map((t) => ({ name: t.n, prompt: t.p, player: t.me || '' }));
     // 요청 없이 '그대로 다시 뽑기'면 그록을 안 부르고 전 프롬프트를 그대로 씀
-    const j = o.reuse ? { orient: o.reuse.orient, both: o.reuse.both, base: o.reuse.base, partner: o.reuse.partner, me: o.reuse.me, partner_negative: o.reuse.partnerNeg || '', me_negative: o.reuse.meNeg || '', negative: o.reuse.negative, caption: o.cap || '' }
+    const j = o.reuse ? { orient: o.reuse.orient, both: o.reuse.both, pov: o.reuse.pov, template: o.reuse.template || '', base: o.reuse.base, partner: o.reuse.partner, me: o.reuse.me, partner_negative: o.reuse.partnerNeg || '', me_negative: o.reuse.meNeg || '', negative: o.reuse.negative, caption: o.cap || '' }
       : await pjson(SCENE_SYS, JSON.stringify(info, null, 1), { tok: 1500, temp: 0.6, signal: o.signal });
     const portrait = j.orient === 'portrait';
     const [w, h] = portrait ? PORTRAIT : LAND;
@@ -2150,10 +2209,13 @@
       const g = who.gender || t.find((x) => GENDER_RE.test(x)) || '';
       return adultIn(dedupe([g, ...tagList(who.tags), ...t.filter((x) => !GENDER_RE.test(x))].filter(Boolean)));
     };
-    const base = safeTags(j.base).join(', ');
+    const base = weightSafe(j.base); // 상호작용 틀의 가중치(2::…::)는 그대로
     const partner = fix(o.partner, j.partner), mine = j.both ? fix(o.me, j.me) : '';
     const partnerNeg = mine ? cleanTags(j.partner_negative) : '', meNeg = mine ? cleanTags(j.me_negative) : '';
-    const chars = mine ? [{ caption: partner, uc: partnerNeg, x: 0.7, y: 0.5 }, { caption: mine, uc: meNeg, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }] : [];
+    // 1인칭(POV) 상호작용: 플레이어 칸에는 성별 태그만 (손·몸 일부만 나오게) — 플레이어가 노벨AI에서 해 보고 잘 나온 방식
+    const meG = o.me ? (o.me.gender || tagList(o.me.tags).find((t) => GENDER_RE.test(t)) || '') : '';
+    const pov = !!j.pov && !mine && !!meG && !!partner;
+    const chars = mine ? [{ caption: partner, uc: partnerNeg, x: 0.7, y: 0.5 }, { caption: mine, uc: meNeg, x: 0.3, y: 0.5 }] : partner ? [{ caption: partner, x: 0.5, y: 0.5 }].concat(pov ? [{ caption: meG.toLowerCase(), x: 0.5, y: 0.9 }] : []) : [];
     const prompt = join(o.furry ? 'fur dataset' : '', base || 'pov, close-up', cleanTags(o.style)); // 서 있는 그림과 같은 그림체 태그
     const model = NMODEL[o.model] ? o.model : DEF_MODEL;
     // 참조 세기: 만화 생성기 기본값과 같은 0.6 (낮을수록 자세·구도가 자유롭고, 높을수록 얼굴이 닮아)
@@ -2166,8 +2228,22 @@
     const k = 'sc_' + Date.now().toString(36);
     await put(o.w, k, blob.size <= 1_650_000 ? blob : await shrink(blob, 1216, false));
     // 그록이 쓴 프롬프트도 같이 돌려줌 (그림 창에서 보여 주고, 다시 그릴 때 바탕으로 씀)
-    const pr = { orient: portrait ? 'portrait' : 'landscape', both: !!mine, base, partner, me: mine, partnerNeg, meNeg, negative: cleanTags(j.negative), strength, refs: refs.length };
+    const pr = { orient: portrait ? 'portrait' : 'landscape', both: !!mine, pov, template: oneLine(j.template, 30), base, partner, me: mine, partnerNeg, meNeg, negative: cleanTags(j.negative), strength, refs: refs.length };
     return { k, cap: String(j.caption || '').replace(/\s+/g, ' ').trim().slice(0, 30), portrait, pr };
+  }
+
+  /* ───────── 상호작용 프롬프트 만들기 (그록) ───────── */
+  const IA_SYS = [
+    'You write NovelAI Diffusion prompt templates for romantic interaction moments in a dating-sim game. Return ONLY one JSON object: {"items":[{"name":"","prompt":"","player":""}]}',
+    '- Follow the style of the given examples closely: comma-separated English Danbooru-style tags, NovelAI weights like 2::...:: where they help, a first-person POV camera when the player is the viewer (POV, first person perspective, the viewer\'s hands or body edge), and the partner\'s expression and pose.',
+    '- name: a short Korean name (at most 10 characters). prompt: the tags. player: tags for the player\'s own character slot only when the player must be drawn as a full person (like a lap pillow), otherwise "".',
+    '- Write one item for each interaction in asked_for (at most 6). If asked_for is empty, suggest 3 new common sweet interactions that are not already in the examples.',
+    '- Keep it romantic and wholesome: adults only, no nudity, no sexual acts, no fetish tags.',
+  ].join('\n');
+  async function makeInteractions(list, ask, signal) {
+    const user = JSON.stringify({ examples: (list || []).slice(0, 12).map((t) => ({ name: t.n, prompt: t.p, player: t.me || '' })), asked_for: String(ask || '').slice(0, 300) }, null, 1);
+    const j = await pjson(IA_SYS, user, { tok: 2500, temp: 0.6, signal });
+    return (Array.isArray(j.items) ? j.items : []).slice(0, 6).map((x) => ({ n: oneLine(x && x.name, 20), p: weightSafe(x && x.prompt), me: weightSafe(x && x.player) })).filter((x) => x.n && x.p);
   }
 
   /* ───────── 시작 ───────── */
@@ -2176,8 +2252,8 @@
 
   window.WORLD = {
     openBuilder, hasDraft, remoteDraft, syncDraft, toData, load, use: (W) => { cur = W || null; }, src, sceneUrl, ensure, reload, artBlob, putRef, manage, resume, stop, fillMissing, busy: busyGen,
-    makeScene, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
+    makeScene, makeInteractions, weightSafe, dropScene: drop, hasGrok, jobsOf, MODELS: NMODEL, BLANK,
     // 테스트용
-    _t: { refB64, paintView, analyze, paintEmo, paintChecked, maskCanvases, guessBoxes, normBox, inspect, cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
+    _t: { MOOD_P, moodPrompt, sheetRefs, refB64, paintView, analyze, paintEmo, paintChecked, maskCanvases, guessBoxes, normBox, inspect, cutout, readJson, cleanTags, naiBody, decodeImage, rankGrok, stagesFor, heartFor, suggestPlaces, planGame, planTags },
   };
 })();

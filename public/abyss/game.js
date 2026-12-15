@@ -26,6 +26,19 @@
   // 호감도가 이만큼이면 고백 전이어도 연인처럼 대함 (연인 단계의 min)
   const loveAff = () => (D.STAGES[4] && D.STAGES[4].min) || 100;
   const SCENE_AUTO = 1; // 대화 AI가 알아서 그리는 특별 장면은 만남마다 한 번까지
+  // 🤝 특별 장면 상호작용 프롬프트 틀 (플레이어가 노벨AI에서 해 보고 잘 나온 것). 설정에서 고치고 더할 수 있어
+  //   p: 기본 프롬프트 태그 · me: 플레이어도 한 사람으로 그릴 때만 그 칸 태그 (1인칭이면 플레이어 칸엔 성별 태그만 들어가)
+  const DEFAULT_INTERACT = [
+    { n: '머리 쓰다듬기', p: 'POV, first person perspective, close-up, female focus, soft smile, gentle eyes, warm expression, male hand patting head, headpat, hair slightly ruffled, relaxed shoulders' },
+    { n: '볼 주무르기', p: 'POV face-to-face, soft lighting, 2::male hands on cheeks, press cheeks, cheek_hold::, tender gesture, gentle smile, hair flowing softly, subtle breath closeness, looking up' },
+    { n: '손 잡기', p: 'POV looking down hand, grabbing hand, fingers touching, gentle grip, female in front, smiling softly, hopeful expression, shared warmth' },
+    { n: '팔짱', p: 'POV, male out of frame, smiling softly, hopeful expression, shared warmth, 2::clinging::, 1.4::holding arm, locked arms, 2::leaning on shoulder::, looking up, close-up, happy, open mouth, blush, face focus' },
+    { n: '옷 잡아당기기', p: 'POV facing character, girl grabbing your sleeve, coat hem, clingy, vulnerable posture, seeking comfort, weak voice implied, quiet emotional pull, looking up' },
+    { n: '포옹', p: "2::POV, first-person perspective, hug with viewer, close embrace, character leaning into viewer's chest, arms around viewer's waist, arms out of frame, male body in frame, looking up at viewer, upward gaze, soft expression, warm eyes, blushing cheeks, gentle smile, intimate pose, head resting near viewer's chest, low-angle perspective, standing::" },
+    { n: '키스', p: '2::POV, first-person perspective, character kissing viewer, lips touching, intimate kiss, closed eyes, blushing cheeks, soft expression, male hands gently holding face, male hand fingers on cheeks, close-up face, warm lighting, depth of field, romantic mood, gentle atmosphere::' },
+    { n: '무릎베개', p: "3::from below, lap pillow::, light smile, blush, hand on another's head, looking down, looking at another", me: "faceless male, lying on another's lap, lying on person, over the knee, light smile, face to face, 2::looking at another::, smile" },
+  ];
+  const interactsOf = (g) => ((g && g.ai && Array.isArray(g.ai.interact)) ? g.ai.interact : DEFAULT_INTERACT);
 
   // 지금 세계의 플레이어 이름과 조사 ({나가} → 해솔이 / 하루가)
   const ME = () => (D.ME && D.ME.n) || '해솔';
@@ -1319,7 +1332,7 @@
     const ref = await refFor(g, cid), mref = await meRefFor(g);
     return window.WORLD.makeScene(Object.assign({
       meRef: mref && mref.blob, meRefTag: mref && mref.tag,
-      w: sceneStore(g), model: g.world ? g.world.model : (g.ai.imgModel || ''), furry: g.world ? g.world.furry : true, style: g.world ? g.world.style || '' : '',
+      w: sceneStore(g), model: g.world ? g.world.model : (g.ai.imgModel || ''), furry: g.world ? g.world.furry : true, style: g.world ? g.world.style || '' : '', interactions: interactsOf(g),
       ref: ref && ref.blob, refTag: ref && ref.tag,
       world: D.WORLD, time: D.SLOTS[ent ? ent.slot : (extra && extra.slot) || 0] || '', place: { name: P.n, about: P.d, tags: placeTags(g, pid) },
       partner: { name: c.n, gender: wc ? wc.gender : c.g === 'male' ? '1boy' : c.g === 'female' ? '1girl' : '', tags: wc ? wc.tags || '' : '', look: wc ? wc.look || '' : String(c.sheet || '').split('\n')[0], own_tags: !!(wc && wc.utags) },
@@ -1722,6 +1735,53 @@
     } catch (e) { st.textContent = '새 버전이 있는지는 확인하지 못했어. 인터넷 연결을 확인해 줘.'; }
   }
 
+  /* ───────── 🤝 상호작용 프롬프트 ───────── */
+  // 특별 장면을 그릴 때 그록이 보는 틀. 맞는 순간이면 이 태그(가중치 그대로)로 그려
+  function interactModal() {
+    const a = G.ai;
+    const mine = () => { if (!Array.isArray(a.interact)) a.interact = DEFAULT_INTERACT.map((t) => Object.assign({}, t)); return a.interact; };
+    const hangul = /[ㄱ-ㅎㅏ-ㅣ가-힣]/;
+    let busyIA = false;
+    const draw = () => {
+      const list = interactsOf(G), grok = window.WORLD && window.WORLD.hasGrok();
+      const box = K.modal('<h2>🤝 상호작용 프롬프트</h2>' +
+        '<p class="hint small">특별 장면을 그릴 때 그록이 이 목록을 봐. 머리 쓰다듬기·포옹 같은 순간이면 그 틀의 태그를 가중치(2::…::) 그대로 써서 그려. 1인칭(POV) 틀이면 내 칸에는 성별 태그만 넣어서 손·몸 일부만 나오게 해. 태그는 영어로 적어 줘.</p>' +
+        '<div class="ialist">' + list.map((t, i) => '<div class="iarow"><div class="iahead"><input data-ian="' + i + '" value="' + esc(t.n) + '" placeholder="이름"><button type="button" class="mini" data-iadel="' + i + '" title="지우기">✕</button></div>' +
+          '<textarea data-iap="' + i + '" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="기본 프롬프트에 들어갈 태그">' + esc(t.p) + '</textarea>' +
+          '<input data-iam="' + i + '" value="' + esc(t.me || '') + '" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="(무릎베개처럼 나도 한 사람으로 나올 때만) 내 칸 태그"></div>').join('') + '</div>' +
+        '<div class="mbtns left"><button type="button" class="btn ghost small" data-a="add">＋ 직접 추가</button><button type="button" class="btn ghost small" data-a="reset">기본값으로</button></div>' +
+        '<h3>✨ 그록한테 만들어 달라기</h3>' +
+        '<p class="hint small">위 목록을 예시로 보여 주고 같은 스타일로 만들어서 목록에 더해. ' + (grok ? '' : '그록 키가 없어서 노벨AI 글 AI가 대신 써.') + '</p>' +
+        '<div class="pinadd"><input id="iaAsk" placeholder="예: 백허그, 업어 주기, 이마 맞대기 (비우면 알아서 3개)"><button type="button" class="btn" data-a="gen"' + (busyIA ? ' disabled' : '') + '>' + (busyIA ? '만드는 중…' : '✨ 만들기') + '</button></div>' +
+        '<div class="mbtns"><button type="button" class="btn main" data-a="x">닫기</button></div>', { box: 'wide' });
+      box.querySelectorAll('[data-ian]').forEach((el) => (el.oninput = () => { mine()[+el.dataset.ian].n = el.value.trim().slice(0, 20) || '이름 없음'; touch(); }));
+      box.querySelectorAll('[data-iap]').forEach((el) => (el.oninput = () => { if (hangul.test(el.value)) { K.toast('태그는 영어로 적어 줘', 'bad', 2200); return; } mine()[+el.dataset.iap].p = el.value.slice(0, 1200); touch(); }));
+      box.querySelectorAll('[data-iam]').forEach((el) => (el.oninput = () => { if (hangul.test(el.value)) { K.toast('태그는 영어로 적어 줘', 'bad', 2200); return; } const t = mine()[+el.dataset.iam]; if (el.value.trim()) t.me = el.value.slice(0, 600); else delete t.me; touch(); }));
+      box.querySelectorAll('[data-iadel]').forEach((el) => (el.onclick = () => { mine().splice(+el.dataset.iadel, 1); touch(); draw(); }));
+      box.querySelector('[data-a=add]').onclick = () => { mine().push({ n: '새 상호작용', p: '' }); touch(); draw(); setTimeout(() => { const t = document.querySelector('#modal.on [data-ian="' + (mine().length - 1) + '"]'); if (t) { t.focus(); t.select(); } }, 50); };
+      box.querySelector('[data-a=reset]').onclick = async () => {
+        if (!(await K.confirm('상호작용 프롬프트를 기본 ' + DEFAULT_INTERACT.length + '개로 되돌릴까? 더하거나 고친 건 사라져.', '되돌리기', '취소'))) { draw(); return; }
+        delete a.interact; touch(); draw();
+      };
+      box.querySelector('[data-a=gen]').onclick = async () => {
+        if (busyIA) return;
+        const ask = box.querySelector('#iaAsk').value.trim();
+        busyIA = true; draw();
+        try {
+          const items = await window.WORLD.makeInteractions(interactsOf(G), ask);
+          if (!items.length) throw new Error('그록이 새 상호작용을 못 만들었어. 다시 해 줘.');
+          const list = mine();
+          items.forEach((x) => { if (!list.some((t) => t.n === x.n)) list.push(x.me ? x : { n: x.n, p: x.p }); });
+          touch();
+          K.toast('✨ ' + items.map((x) => esc(x.n)).join(', ') + ' 추가했어', 'good', 3000);
+        } catch (e) { if (e.name !== 'AbortError') K.toast(esc(e.message), 'bad', 5000); }
+        finally { busyIA = false; draw(); }
+      };
+      box.querySelector('[data-a=x]').onclick = () => { K.closeModal(); settingsModal(); };
+    };
+    draw();
+  }
+
   /* ───────── 설정 창 ───────── */
   function settingsModal() {
     const a = G.ai;
@@ -1731,6 +1791,7 @@
       '<label class="line">노벨AI 모델 <input id="setModel" placeholder="비우면 ' + esc(model) + '" value="' + esc(a.model || '') + '" spellcheck="false"></label>' +
       '<p class="hint">기억 공간: 한 번에 ' + BUDGET.toLocaleString('ko-KR') + '자까지 AI에게 보여 줘. 넘친다는 답이 오면 알아서 줄여. <button class="mini" id="setBudget">처음대로</button></p>' +
       '<h3>📸 특별 장면 그림</h3><label class="chk"><input id="setScene" type="checkbox"' + (a.scenes !== false ? ' checked' : '') + '> 뽀뽀·포옹 같은 특별한 순간에 노벨AI로 그림 그리기 <small class="dim">(한 장에 약 5 Anlas)</small></label>' +
+      '<div class="mbtns left"><button type="button" class="btn ghost small" id="setIA">🤝 상호작용 프롬프트 (' + interactsOf(G).length + '개)</button></div>' +
       '<label class="line">그록 모델 <input id="setGrok" placeholder="비우면 자동" value="' + esc(a.grok || '') + '" spellcheck="false"></label>' +
       '<label class="line">내 생김새 <input id="setMe" placeholder="' + esc((G.world ? G.world.me.look : '') || '예: 회색 상어 수인 남자, 흰 배, 노란 우비') + '" value="' + esc(a.meLook || '') + '"></label>' +
       '<p class="hint">특별 장면에 ' + esc(ME()) + '도 나올 때 이대로 그려. 비우면 ' + (G.world ? '세계를 만들 때 적은 생김새로' : '기본(상어 수인)으로') + ' 그려.</p>' +
@@ -1750,6 +1811,7 @@
     tr.oninput = () => { a.temp = +tr.value; box.querySelector('#setTempV').textContent = (+tr.value).toFixed(2); touch(); };
     box.querySelector('#setModel').onchange = (e) => { a.model = e.target.value.trim(); touch(); };
     box.querySelector('#setScene').onchange = (e) => { a.scenes = e.target.checked; touch(); if (G.meet) renderInput(); };
+    box.querySelector('#setIA').onclick = () => interactModal();
     box.querySelector('#setGrok').onchange = (e) => { a.grok = e.target.value.trim(); touch(); };
     box.querySelector('#setMe').onchange = (e) => { a.meLook = e.target.value.trim(); touch(); };
     box.querySelector('#setMeLove').oninput = (e) => { a.meLove = e.target.value; touch(); };
