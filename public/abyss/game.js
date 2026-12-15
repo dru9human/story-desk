@@ -23,6 +23,24 @@
     long: { tok: 1500, n: '길게', lines: 10, rule: '- 넉넉하게: 행동·나레이션 2~5줄 + 대사 3~6마디. 호흡, 몸짓, 표정, 짧은 내면 반응, 주변 분위기를 자연스럽게 섞어 써. {나가} 대답할 틈을 남기고 끝내.' },
   };
   const lenOf = () => LEN[(G && G.ai && G.ai.len) || 'mid'] || LEN.mid;
+  // 📖 나레이션 비율 (소설 책상처럼): 적게 = 예전 대화 위주 · 반반 · 많이. 정하지 않았으면 반반
+  const NARR = { low: '적게', half: '반반', high: '많이' };
+  const narrOf = () => (G && G.ai && NARR[G.ai.narr] ? G.ai.narr : 'half');
+  // 보기 방식: 소설(문단) · 대화창(말풍선). 정하지 않았으면 소설
+  const viewOf = () => (G && G.ai && G.ai.view === 'chat' ? 'chat' : 'novel');
+  const NARR_LEN = {
+    half: { short: '나레이션 1~2문단(문단마다 2~3문장) + 대사 1~3마디', mid: '나레이션 2~3문단(문단마다 2~4문장) + 대사 2~4마디', long: '나레이션 3~4문단(문단마다 3~4문장) + 대사 3~5마디' },
+    high: { short: '나레이션 2문단(문단마다 2~4문장) + 대사 0~2마디', mid: '나레이션 3~4문단(문단마다 3~4문장) + 대사 1~3마디', long: '나레이션 4~5문단(문단마다 3~5문장) + 대사 2~4마디' },
+  };
+  function lenRule() {
+    const nr = narrOf();
+    if (nr === 'low') return lenOf().rule;
+    const k = (G && G.ai && LEN[G.ai.len]) ? G.ai.len : 'mid';
+    return (nr === 'high' ? '- 소설처럼 써: 나레이션이 중심이고 대사는 꼭 필요한 만큼만. ' : '- 소설처럼 써: 나레이션과 대사를 반반쯤. ') + NARR_LEN[nr][k] + '.\n' +
+      '- 나레이션은 3인칭 소설 문장이야. 지금 장소의 분위기와 빛·소리, 인물의 몸짓·표정·숨결, 방금 {나}의 말·행동이 불러온 반응, 인물의 짧은 속마음을 그려. 대사는 나레이션 사이사이에. 같은 표현을 되풀이하지 마.\n' +
+      '- 나레이션에서 {나}의 방금 한 말·행동을 이어받아 그려도 되지만, {나}의 새 대사·생각·다음 행동은 지어내지 마. {나가} 대답할 틈을 남기고 끝내.';
+  }
+  const lenTok = () => { const b = lenOf().tok, nr = narrOf(); return nr === 'low' ? b : Math.min(2048, Math.round(b * (nr === 'high' ? 1.9 : 1.6))); };
   // 호감도가 이만큼이면 고백 전이어도 연인처럼 대함 (연인 단계의 min)
   const loveAff = () => (D.STAGES[4] && D.STAGES[4].min) || 100;
   const SCENE_AUTO = 1; // 대화 AI가 알아서 그리는 특별 장면은 만남마다 한 번까지
@@ -63,7 +81,7 @@
           ' 연인 단계에서는 스킨십을 무서워하거나 거부하거나 선을 긋지 마. 좋아하는 사람이라 처음부터 좋아서, 기꺼이 받아들여. 부끄러워해도 좋아하는 마음이 보이게.'
         : '- 관계 단계에 맞게 반응해. 아직 가깝지 않은데 스킨십이나 고백이 오면 당황하거나 선을 그어.',
       close ? '' : '- 설렘은 천천히, 간질간질하게.',
-      lenOf().rule,
+      lenRule(),
       close ? '- 호감도는 냉정하게 매겨. 평범한 대화는 0이나 +1, 마음을 움직인 말·행동만 +2~+3. 연인 사이의 스킨십은 보통 0~+3이고, 스킨십 때문에 깎지는 마. 무례하거나 같은 칭찬을 되풀이하면 -1~-5.'
         : '- 호감도는 냉정하게 매겨. 평범한 대화는 0이나 +1, 마음을 움직인 말·행동만 +2~+3, +4~+5는 아주 드문 큰 순간이야. 무례하거나, 같은 칭찬을 되풀이하거나, 관계에 비해 너무 앞서 가면 -1~-5.',
       '- 정해진 형식 말고는 아무것도 쓰지 마.',
@@ -371,9 +389,10 @@
     return [
       '[출력 형식] 아래 줄들만, 이 순서로 써. 줄마다 맨 앞에 「표정:」「대사:」 같은 이름표를 꼭 붙여. 값만 쓰면 안 돼. 다른 말·제목·설명은 쓰지 마.',
       '표정: (' + moodGuide(cid) + ' 중 하나의 글자)',
-      '행동: (' + n + '의 행동·표정·분위기를 3인칭으로 ' + (lenOf() === LEN.short ? '짧게' : '한두 문장으로 생생하게') + '. 없으면 이 줄은 빼)',
+      narrOf() === 'low' ? '행동: (' + n + '의 행동·표정·분위기를 3인칭으로 ' + (lenOf() === LEN.short ? '짧게' : '한두 문장으로 생생하게') + '. 없으면 이 줄은 빼)'
+        : '나레이션: (3인칭 소설 문단. 분위기와 ' + n + '의 몸짓·표정·속마음을 문단마다 2~4문장으로. 문단이 여러 개면 문단마다 「나레이션:」을 붙여)',
       '대사: (' + n + iga(n).slice(n.length) + ' 하는 말. 따옴표 없이)',
-      '(행동:과 대사:는 필요하면 번갈아 여러 번 써도 돼. 합쳐서 ' + lenOf().lines + '줄 안으로)',
+      narrOf() === 'low' ? '(행동:과 대사:는 필요하면 번갈아 여러 번 써도 돼. 합쳐서 ' + lenOf().lines + '줄 안으로)' : '(나레이션:과 대사:는 번갈아 여러 번 써. 길이는 위 규칙대로)',
       '호감도: ' + (mode === 'greet' ? '0 (인사 차례라 0으로 써)' : mode === 'cont' ? '0 (이야기만 이어 가는 차례라 0으로 써)' : '(이번 ' + ME() + '의 말·행동에 대한 ' + n + '의 마음 변화. -5~+5 정수와 괄호 속 짧은 이유. 예: +1 (같이 웃어 줘서))'),
       '추천: (' + iga(ME()) + ' 할 말이나 행동 3개를 한 줄에 | 로 나눠서. 행동은 *' + josa(n, '을', '를') + ' 꼭 안아 준다*처럼 별표로. ' + n + '의 입장으로 쓰지 마. 각각 25자 안, 서로 다르게)',
       "고정: (새로 생긴 약속·고백·첫 경험·중요한 비밀이 있을 때만 한 줄로. 없으면 '없음')",
@@ -479,12 +498,12 @@
   }
 
   /* ───────── 답 해석 ───────── */
-  const KEYS = { 표정: 'mood', 행동: 'act', 대사: 'line', 호감도: 'aff', 추천: 'sugg', 고정: 'pin', 소문: 'rumor', 장면: 'scene', 장소: 'move', 시간: 'time', 끝: 'end' };
+  const KEYS = { 표정: 'mood', 행동: 'act', 나레이션: 'act', 서술: 'act', 대사: 'line', 호감도: 'aff', 추천: 'sugg', 고정: 'pin', 소문: 'rumor', 장면: 'scene', 장소: 'move', 시간: 'time', 끝: 'end' };
   const NONE = /^(없음|없다|없어|none|null|-|x|n\/a|\(없음\)|아니|아니오|no)\.?$/i;
   const NONE_LINE = /^(없음|none|null|-|n\/a|\(없음\))\.?$/i;
   function unq(s) { return s.trim().replace(/^["“”'‘’「『]+|["“”'‘’」』]+$/g, '').trim(); }
   // 이름표를 빼먹고 값만 순서대로 쓴 꼬리('+1 (이유)' 줄부터) → 이름표를 붙여서 읽음
-  const LABEL_RE = /^[-*•\s]*\**\s*(표정|행동|대사|호감도|추천|고정|소문|장면|장소|시간|끝)\s*\**\s*[:：]/;
+  const LABEL_RE = /^[-*•\s]*\**\s*(표정|행동|나레이션|서술|대사|호감도|추천|고정|소문|장면|장소|시간|끝)\s*\**\s*[:：]/;
   const DELTA_RE = /^(?:[+\-−–]\s*\d{1,2}|\d{1,2}(?=\s*[(（])|0)\s*(?:[(（][^)）]*[)）])?\s*[.。]?$/;
   function relabel(text) {
     const lines = String(text || '').split('\n').map((l) => l.trim());
@@ -513,11 +532,13 @@
     text = relabel(text);
     const out = { mood: '', parts: [], delta: 0, why: '', sugg: [], pin: '', rumor: '', scene: '', move: '', stay: false, time: false, end: false, keyed: false };
     const meRe = new RegExp('^' + ME().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[:：(]');
-    let last = null;
+    let last = null, blank = false;
     for (const raw of text.split('\n')) {
       let l = raw.trim();
-      if (!l) continue;
-      const m = l.match(/^[-*•\s]*\**\s*(표정|행동|대사|호감도|추천|고정|소문|장면|장소|시간|끝)\s*\**\s*[:：]\s*(.*)$/);
+      if (!l) { blank = true; continue; }
+      const gap = blank;
+      blank = false;
+      const m = l.match(/^[-*•\s]*\**\s*(표정|행동|나레이션|서술|대사|호감도|추천|고정|소문|장면|장소|시간|끝)\s*\**\s*[:：]\s*(.*)$/);
       if (m) {
         out.keyed = true;
         const k = KEYS[m[1]], v = m[2].trim();
@@ -541,6 +562,7 @@
       if (lone) { if (!out.mood) out.mood = lone[1].toLowerCase(); continue; }
       if (meRe.test(l)) { last = null; continue; } // 플레이어 대사를 지어내면 버린다
       if (last === 'sugg') { if (out.sugg.length < 3) out.sugg = out.sugg.concat(suggOf(l)).slice(0, 3); continue; } // 추천이 여러 줄로 오면
+      if (last === 'act' && gap && out.parts.length) { out.parts.push({ r: 'act', t: l }); continue; } // 빈 줄 뒤는 새 문단
       if ((last === 'line' || last === 'act') && out.parts.length) { out.parts[out.parts.length - 1].t += ' ' + l; continue; }
       if (!out.keyed || last === null) {
         // 형식 없이 온 글: 괄호·별표는 행동, 나머지는 대사
@@ -966,14 +988,30 @@
     // *행동*은 기울여서
     return esc(t).replace(/\*([^*]+)\*/g, '<i>$1</i>');
   }
+  // 📖 소설 보기: 내 말은 “따옴표”, 내 행동은 문장 그대로
+  function meNovel(t) {
+    const out = [];
+    String(t || '').split(/(\*[^*]+\*)/).forEach((seg) => {
+      const a = seg.match(/^\*([^*]+)\*$/);
+      if (a) out.push('<span class="ma">' + esc(a[1].trim()) + '</span>');
+      else if (seg.trim()) out.push('<span class="ms">“' + esc(seg.trim()) + '”</span>');
+    });
+    return '<b class="nm">' + esc(ME()) + '</b>' + out.join(' ');
+  }
+  const narrHtml = (t) => esc(t).replace(/\*([^*]+)\*/g, '<i>$1</i>').replace(/((?:&quot;|“|「|『)[^<]{1,200}?(?:&quot;|”|」|』))/g, '<span class="q">$1</span>');
   function renderLog(toEnd) {
     const m = G.meet, cid = m.cid, r = R(cid), c = C(cid);
     const from = Math.max(0, r.log.length - 80);
-    const html = [];
+    const html = [], novel = viewOf() === 'novel';
+    $('#sLog').classList.toggle('novel', novel);
+    $('#scene').classList.toggle('novel', novel); // 소설 보기는 글 칸을 더 넓게
     if (from > 0) html.push('<div class="lsys dim">… 더 예전 대화는 📓 기억에 정리돼 있어</div>');
     for (let i = from; i < r.log.length; i++) {
       const e = r.log[i];
       if (e.r === 'sys') html.push('<div class="lsys">' + esc(e.t.replace(/^\[|\]$/g, '')) + '</div>');
+      else if (novel && e.r === 'me') html.push('<div class="nvme" data-i="' + i + '">' + meNovel(e.t) + '<button class="pin" data-pin="' + i + '" title="고정 메모로">📌</button></div>');
+      else if (novel && e.r === 'act') html.push('<p class="nvnarr" data-i="' + i + '">' + narrHtml(e.t) + '</p>');
+      else if (novel && e.r === 'npc') html.push('<div class="nvline" data-i="' + i + '" style="--c:' + c.c + '"><p>“' + esc(e.t.replace(/^["“]+|["”]+$/g, '')) + '”</p><button class="pin" data-pin="' + i + '" title="고정 메모로">📌</button></div>');
       else if (e.r === 'me') html.push('<div class="lme" data-i="' + i + '"><div class="bub">' + fmtMe(e.t) + '</div><button class="pin" data-pin="' + i + '" title="고정 메모로">📌</button></div>');
       else if (e.r === 'act') html.push('<div class="lact" data-i="' + i + '">' + esc(e.t) + '</div>');
       else if (e.r === 'npc') html.push('<div class="lnpc" data-i="' + i + '" style="--c:' + c.c + '"><span class="who">' + c.n + '</span><div class="bub">' + esc(e.t) + '</div><button class="pin" data-pin="' + i + '" title="고정 메모로">📌</button></div>');
@@ -1071,7 +1109,7 @@
     try {
       await ensureMemory(cid);
       setBusy(true);
-      const res = await aiFit(() => buildPrompt(cid, mode, { ok: confessOk }), { tok: (LEN[G.ai.len] || LEN.mid).tok });
+      const res = await aiFit(() => buildPrompt(cid, mode, { ok: confessOk }), { tok: lenTok() });
       const p = parseReply(res.text, cid);
       if (!p.parts.length) throw new Error(c.n + '의 대답을 못 알아들었어. ↻ 다시를 눌러 줘.');
       // 🚶 장소: AI가 '장소:'에 적은 곳으로 (빠뜨렸으면 내 말·행동에 '○○로 간다'가 있을 때만). '그대로'라고 했으면 안 옮김
@@ -1789,6 +1827,9 @@
     const a = G.ai;
     const box = K.modal('<h2>⚙️ 설정</h2>' +
       '<label class="line">대답 길이 <span class="seg" id="setLen">' + Object.keys(LEN).map((k) => '<button data-len="' + k + '" class="' + (a.len === k ? 'on' : '') + '">' + LEN[k].n + '</button>').join('') + '</span></label>' +
+      '<label class="line">나레이션 <span class="seg" id="setNarr">' + Object.keys(NARR).map((k) => '<button data-narr="' + k + '" class="' + (narrOf() === k ? 'on' : '') + '">' + NARR[k] + '</button>').join('') + '</span></label>' +
+      '<label class="line">보기 <span class="seg" id="setView">' + [['novel', '📖 소설'], ['chat', '💬 대화창']].map((v) => '<button data-view="' + v[0] + '" class="' + (viewOf() === v[0] ? 'on' : '') + '">' + v[1] + '</button>').join('') + '</span></label>' +
+      '<p class="hint small">나레이션을 늘리면 소설 책상처럼 분위기·몸짓·속마음을 문단으로 써. 다음 대답부터 바뀌어.</p>' +
       '<label class="line">상상력 (온도) <input id="setTemp" type="range" min="0.5" max="1.2" step="0.05" value="' + a.temp + '"><b id="setTempV">' + (+a.temp).toFixed(2) + '</b></label>' +
       '<label class="line">노벨AI 모델 <input id="setModel" placeholder="비우면 ' + esc(model) + '" value="' + esc(a.model || '') + '" spellcheck="false"></label>' +
       '<p class="hint">기억 공간: 한 번에 ' + BUDGET.toLocaleString('ko-KR') + '자까지 AI에게 보여 줘. 넘친다는 답이 오면 알아서 줄여. <button class="mini" id="setBudget">처음대로</button></p>' +
@@ -1809,6 +1850,8 @@
       '<div class="mbtns"><button class="btn main" data-a="x">닫기</button></div>', { box: 'set', closeOnBg: true });
     box.querySelector('[data-a=x]').onclick = () => K.closeModal();
     box.querySelectorAll('[data-len]').forEach((b) => (b.onclick = () => { a.len = b.dataset.len; box.querySelectorAll('[data-len]').forEach((x) => x.classList.toggle('on', x === b)); touch(); }));
+    box.querySelectorAll('[data-narr]').forEach((b) => (b.onclick = () => { a.narr = b.dataset.narr; box.querySelectorAll('[data-narr]').forEach((x) => x.classList.toggle('on', x === b)); touch(); }));
+    box.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { a.view = b.dataset.view; box.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x === b)); touch(); if (G.meet) renderLog(true); }));
     const tr = box.querySelector('#setTemp');
     tr.oninput = () => { a.temp = +tr.value; box.querySelector('#setTempV').textContent = (+tr.value).toFixed(2); touch(); };
     box.querySelector('#setModel').onchange = (e) => { a.model = e.target.value.trim(); touch(); };

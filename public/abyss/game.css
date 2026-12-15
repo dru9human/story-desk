@@ -438,3 +438,20 @@ textarea.inner { display: block; line-height: 1.55; font-size: 15px; resize: ver
 .iarow textarea, .iarow input { width: 100%; box-sizing: border-box; font-size: 13.5px; }
 .iahead input { width: auto; }
 .iahead select { flex: none; width: auto; font-size: 12.5px; padding: 4px 6px; }
+/* 📖 소설 보기 */
+#sLog.novel { gap: 10px; padding: 12px 14px; background: rgba(3, 10, 22, .74); border: 1px solid rgba(120, 190, 255, .14); border-radius: 14px; margin: 4px 0; }
+#sLog.novel .nvnarr { margin: 0; font-size: 15.5px; line-height: 1.85; color: #e6eef8; text-indent: .7em; word-break: keep-all; overflow-wrap: anywhere; white-space: pre-wrap; }
+#sLog.novel .nvnarr i { color: #cfe3f7; }
+#sLog.novel .nvnarr .q { color: #fff; font-weight: 600; }
+#sLog.novel .nvline, #sLog.novel .nvme { position: relative; padding: 0 22px 0 10px; }
+#sLog.novel .nvline { border-left: 3px solid var(--c); }
+#sLog.novel .nvline p { margin: 0; font-size: 16px; line-height: 1.75; color: #fff; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; white-space: pre-wrap; }
+#sLog.novel .nvme { border-left: 3px solid #5aa9e6; font-size: 15px; line-height: 1.75; color: #bfe0ff; word-break: keep-all; overflow-wrap: anywhere; }
+#sLog.novel .nvme .nm { font-size: 12px; color: #7fc0ff; margin-right: 6px; }
+#sLog.novel .nvme .ms { color: #e9f5ff; font-weight: 600; }
+#sLog.novel .nvme .ma { color: #a9d3ff; }
+#sLog.novel .nvline .pin, #sLog.novel .nvme .pin { position: absolute; right: 0; top: 2px; }
+#sLog.novel .nvline:hover .pin, #sLog.novel .nvme:hover .pin { opacity: .8; }
+#sLog.novel .lcg { align-self: center; }
+#scene.novel .stage { height: 31dvh; min-height: 160px; }
+@media (min-width: 900px) { #scene.novel .stage { height: auto; } }
