@@ -503,3 +503,12 @@ textarea.inner { display: block; line-height: 1.55; font-size: 15px; resize: ver
 .dlist .dday small { color: #9fc3e3; font-weight: 500; }
 .tq { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 2px; }
 .scopy { background: none; border: 1px solid rgba(160, 210, 255, .3); border-radius: 10px; padding: 0 12px; }
+
+/* 🛏️ 방 배정 */
+.rmrows { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.rmrow { display: flex; align-items: center; gap: 8px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(160, 210, 255, .2); border-radius: 10px; padding: 5px 8px; }
+.rmrow img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; object-position: top; background: #1b4a78; }
+.rmrow b { flex: 1; min-width: 0; }
+.rmrow.me { padding: 9px 10px; }
+.rmrow select { max-width: 52%; background: #0c2340; color: #eaf6ff; border: 1px solid rgba(160, 210, 255, .4); border-radius: 8px; padding: 5px 6px; font-size: 14px; }
+#rmNames .line input { max-width: 50%; }

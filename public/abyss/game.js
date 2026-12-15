@@ -124,24 +124,61 @@
     Object.assign(D, PRESET);
     if (W && window.WORLD) Object.assign(D, window.WORLD.toData(W));
     if (window.WORLD) window.WORLD.use(W || null);
-    ensureBeds();
+    D._places = D.places;
+    ensureBeds(W || null);
   }
-  // 💤 새벽에 자는 방: '○○의 방' 같은 장소가 있으면 거기, 없으면 하나 만들어 둠 (배경은 내 방 그림)
-  function ensureBeds() {
-    D.places = Object.assign({}, D.places);
+  // 💤 방: 새벽에 자는 곳. 🛏️ 방 배정(같은 방 쓰는 사람 묶기)이 있으면 그대로, 없으면 '○○의 방' 장소가 있으면 거기, 아니면 한 명씩 하나 (배경은 내 방 그림)
+  // W를 주면 그 세계의 방 배정, 안 주면 지금 게임(G)의 방 배정
+  function roomsOf(W) {
+    const r = W === undefined ? (G ? (G.world ? G.world.rooms : G.rooms) : null) : W ? W.rooms : null;
+    return Array.isArray(r) ? r : [];
+  }
+  function ensureBeds(W) {
+    const base0 = D._places || D.places;
+    D._places = base0;
+    const P = Object.assign({}, base0);
+    const base = P.room || P[D.MAP[0]] || {};
+    const all = D.LI.concat(D.XLI);
+    const nm = (c) => String(((D.chars[c] || D.extras[c]) || {}).n || '');
+    // 사람마다 기본 방 (예전 기록·만남이 가리킬 수 있어서 늘 남겨 둠)
+    all.forEach((c) => { const n = nm(c); if (n) P['bed_' + c] = { n: n + '의 방', bg: base.bg, d: n + iga(n).slice(n.length) + ' 지내는 방', e: '💤', bed: c }; });
     D.BED = {};
-    const base = D.places.room || D.places[D.MAP[0]] || {};
-    D.LI.concat(D.XLI).forEach((c) => {
-      const o = D.chars[c] || D.extras[c], n = String((o && o.n) || ''), nn = pnorm(n);
-      if (!nn) return;
-      const own = Object.keys(D.places).find((id) => { const pn = pnorm(D.places[id].n); return pn === nn + '의방' || pn === nn + '방' || pn === nn + '의침실' || pn === nn + '의집'; });
-      if (own) { D.BED[c] = own; return; }
-      const id = 'bed_' + c;
-      D.places[id] = { n: n + '의 방', bg: base.bg, d: n + iga(n).slice(n.length) + ' 지내는 방', e: '💤', bed: c };
-      D.BED[c] = id;
+    all.forEach((c) => {
+      const nn = pnorm(nm(c));
+      const own = nn && Object.keys(base0).find((id) => { const pn = pnorm(base0[id].n); return pn === nn + '의방' || pn === nn + '방' || pn === nn + '의침실' || pn === nn + '의집'; });
+      D.BED[c] = own || 'bed_' + c;
     });
+    // 방 배정: 나랑 같은 방이면 '내 방', 나머지는 묶음마다 방 하나
+    roomsOf(W).forEach((g) => {
+      const who = (Array.isArray(g.who) ? g.who : []).filter((x, i, a) => (x === 'me' || all.includes(x)) && a.indexOf(x) === i);
+      const ppl = who.filter((x) => x !== 'me'), name = String(g.n || '').trim().slice(0, 20);
+      if (!ppl.length) return;
+      const names = ppl.map(nm), nj = names.join('·');
+      if (who.includes('me')) {
+        if (!P.room) return;
+        P.room = Object.assign({}, P.room, { d: (name ? name + ' · ' : '') + ME() + josa(ME(), '과', '와').slice(ME().length) + ' ' + nj + iga(nj).slice(nj.length) + ' 같이 쓰는 방', mates: ppl });
+        ppl.forEach((c) => (D.BED[c] = 'room'));
+        return;
+      }
+      if (ppl.length === 1 && !name) return; // 혼자 쓰는 방은 그대로
+      const id = 'bed_' + ppl[0];
+      P[id] = Object.assign({}, P[id], { n: name || nj + '의 방', d: nj + iga(nj).slice(nj.length) + ' 같이 쓰는 방', mates: ppl });
+      ppl.forEach((c) => (D.BED[c] = id));
+    });
+    // 아무도 안 쓰는 기본 방은 목록·지도에서 숨김 (예전 기록은 읽히게 지우지는 않음)
+    const used = new Set(Object.values(D.BED));
+    Object.keys(P).forEach((id) => { if (/^bed_/.test(id) && !used.has(id)) P[id] = Object.assign({}, P[id], { hide: true }); });
+    D.places = P;
   }
   const bedOf = (cid) => (D.BED && D.BED[cid]) || 'room';
+  // AI에게 알려 줄 방 배정 (같이 쓰는 방만)
+  function roomsText() {
+    const groups = {};
+    ALL().forEach((c) => { const b = bedOf(c); (groups[b] = groups[b] || []).push(c); });
+    const out = Object.keys(groups).filter((b) => D.places[b] && (b === 'room' || groups[b].length > 1)).map((b) => D.places[b].n + '(' + (b === 'room' ? [ME()].concat(groups[b].map((c) => C(c).n)) : groups[b].map((c) => C(c).n)).join('·') + ')');
+    return out.length ? '\n방 배정(같은 방을 쓰는 사람): ' + out.join(', ') + '.' : '';
+  }
+  const worldBlock = () => '[세계]\n' + D.WORLD + roomsText();
   const C = (cid) => D.chars[cid] || D.extras[cid];
   const isX = (cid) => !!D.extras[cid];
   const ALL = () => D.LI.concat(D.XLI);
@@ -183,6 +220,7 @@
   }
   const durText = (min) => { const h = Math.floor(min / 60), mm = min % 60; return (h ? h + '시간' : '') + (h && mm ? ' ' : '') + (mm ? mm + '분' : ''); };
   const nowText = () => G.day + '일째 ' + slotName(G.slot) + ' ' + clockOf(G.min);
+  const absNow = () => (G.day - 1) * DAY_MIN + G.min; // 1일째 0시부터 센 분
   const stamp = (place) => '[' + nowText() + ' · ' + ((D.places[place] || {}).n || '') + ']';
   // 「+1시간 30분」「+20분」「2시간 반」→ 분. 숫자가 없으면 null(기본값을 씀), '흐름'은 2시간
   function minsOf(v) {
@@ -201,7 +239,7 @@
     ALL().forEach((c) => (rel[c] = relInit(c)));
     return {
       v: 1, id: newId(), created: now(), updated: now(),
-      day: 1, slot: 0, min: WAKE, meet: null, rel, rumors: [], lover: null, free: false, finished: false, album: [], self: { log: [] }, snaps: [], tag: '',
+      day: 1, slot: 0, min: WAKE, stay: {}, meet: null, rel, rumors: [], lover: null, free: false, finished: false, album: [], self: { log: [] }, snaps: [], tag: '',
       gainDay: {}, dayStart: {}, xdone: {}, ai: { temp: 0.85, len: 'mid', model: '', scenes: true, grok: '' },
     };
   }
@@ -221,6 +259,7 @@
     g.slot = slotAt(g.min);
     if (!g.self || !Array.isArray(g.self.log)) g.self = { log: [] };
     if (!Array.isArray(g.snaps)) g.snaps = [];
+    if (!g.stay || typeof g.stay !== 'object') g.stay = {};
     if (g.meet && g.meet.solo) { g.meet.cid = ''; g.meet.with = []; }
     if (g.meet) {
       g.meet.with = (Array.isArray(g.meet.with) ? g.meet.with : []).filter((c) => g.rel[c] && c !== g.meet.cid);
@@ -466,7 +505,18 @@
     const zn = namesOf(zz);
     return ' ' + zn + eunneun(zn).slice(zn.length) + ' ' + iga(ME()) + ' 찾아왔을 때 자기 방에서 자고 있었어. 깼는지, 아직 자는지는 [최근 대화]를 따라가. 갑자기 깨우면 놀라거나 졸려하거나 투덜댈 수 있어(성격과 관계에 맞게).';
   }
-  const sleepGreet = (n) => iga(ME()) + ' 새벽에 ' + n + '의 방 앞에 왔어. ' + n + eunneun(n).slice(n.length) + ' 방 안에서 자고 있어서 ' + iga(ME()) + " 온 걸 아직 몰라. 고요한 새벽 분위기와 방 안팎의 모습만 나레이션으로 그려. " + n + eunneun(n).slice(n.length) + " 자는 중이라 대사: 줄에는 '없음'이라고 써도 돼(잠꼬대는 괜찮아). 표정은 n. " + ME() + '의 행동은 지어내지 마.';
+  // 같은 방에서 자고 있는 다른 사람 (이야기 상대가 아닌 룸메)
+  function mateText(party) {
+    const m = G.meet;
+    if (!m || G.slot !== 3) return '';
+    const P = D.places[m.place] || {};
+    if (!(P.bed || m.place === 'room')) return '';
+    const zz = ALL().filter((c) => !party.includes(c) && whereIs(c) === m.place);
+    if (!zz.length) return '';
+    const zn = namesOf(zz);
+    return ' 같은 방에서 ' + zn + '도 자고 있어.';
+  }
+  const sleepGreet = (n, cid) => (cid && bedOf(cid) === 'room' && G.meet && G.meet.place === 'room' ? iga(ME()) + ' 새벽에 같이 쓰는 방으로 들어왔어. ' + n + eunneun(n).slice(n.length) + ' 자고 있어서 ' + iga(ME()) + " 온 걸 아직 몰라. 고요한 새벽 분위기와 방 안 모습만 나레이션으로 그려. " + n + eunneun(n).slice(n.length) + " 자는 중이라 대사: 줄에는 '없음'이라고 써도 돼(잠꼬대는 괜찮아). 표정은 n. " + ME() + '의 행동은 지어내지 마.' : iga(ME()) + ' 새벽에 ' + n + '의 방 앞에 왔어. ' + n + eunneun(n).slice(n.length) + ' 방 안에서 자고 있어서 ' + iga(ME()) + " 온 걸 아직 몰라. 고요한 새벽 분위기와 방 안팎의 모습만 나레이션으로 그려. " + n + eunneun(n).slice(n.length) + " 자는 중이라 대사: 줄에는 '없음'이라고 써도 돼(잠꼬대는 괜찮아). 표정은 n. " + ME() + '의 행동은 지어내지 마.');
   function outFmt(cid, mode) {
     const n = C(cid).n, hello = mode === 'greet' || mode === 'join';
     return [
@@ -491,7 +541,7 @@
     if (isX(cid)) return buildXPrompt(cid, mode);
     const c = C(cid), r = R(cid), stg = stageOf(cid), P = D.places[G.meet ? G.meet.place : 'room'];
     const blocks = [];
-    blocks.push('[세계]\n' + D.WORLD);
+    blocks.push(worldBlock());
     blocks.push('[인물: ' + c.n + ']\n' + c.sheet);
     const next = D.STAGES[stg + 1] && stg < 4 && !r.lover ? ' (다음 단계 「' + D.STAGES[stg + 1].n + '」까지 ' + Math.max(0, D.STAGES[stg + 1].min - r.aff) + ')' : '';
     let rel = '호감도 ' + r.aff + ' · 단계: ' + D.STAGES[stg].n + (stg === 4 && !r.lover ? '(고백 전)' : '') + next + ' · 만난 횟수 ' + r.met + '번';
@@ -504,7 +554,8 @@
     if (mlv) blocks.push(mlv);
     let nowTxt = nowText() + ' · ' + P.n + ' (' + P.d + ').';
     if (G.meet && G.meet.place === 'festival') nowTxt += ' 오늘은 「' + D.FEST.n + '」 날 밤이야. ' + D.FEST.night;
-    if (G.meet && G.meet.place === 'room') nowTxt += ' ' + c.n + iga(c.n).slice(c.n.length) + ' ' + ME() + '의 방에 찾아왔어.';
+    if (G.meet && G.meet.place === 'room') nowTxt += bedOf(cid) === 'room' ? ' ' + c.n + eunneun(c.n).slice(c.n.length) + ' ' + josa(ME(), '과', '와') + ' 이 방을 같이 써.' : ' ' + c.n + iga(c.n).slice(c.n.length) + ' ' + ME() + '의 방에 찾아왔어.';
+    nowTxt += mateText([cid]);
     nowTxt += sleepText([cid]);
     nowTxt += evNow();
     blocks.push('[지금]\n' + nowTxt);
@@ -519,8 +570,11 @@
     let task;
     const n = c.n;
     const sleeping = !!(G.meet && G.meet.sleep && G.meet.sleep[cid]), visit = mode === 'join' && G.meet && G.meet.joinKind === 'visit';
-    if ((mode === 'greet' || (mode === 'join' && !visit)) && sleeping) task = sleepGreet(n);
+    const back = mode === 'join' && G.meet && G.meet.joinKind === 'back';
+    if ((mode === 'greet' || (mode === 'join' && !visit && !back)) && sleeping) task = sleepGreet(n, cid);
+    else if (back) task = n + iga(n).slice(n.length) + ' 방금 ' + P.n + (G.slot === 3 && bedOf(cid) === G.meet.place ? '에 자러 들어왔어' : '에 돌아왔어') + '(일정대로 이곳에 올 때가 됐어. 바로 앞 나레이션엔 안 나왔어). ' + iga(ME()) + ' 혼자 있던 걸 보고 자연스럽게 먼저 말을 걸어.';
     else if (visit) task = n + iga(n).slice(n.length) + ' 방금 ' + iga(ME()) + ' 혼자 있던 ' + P.n + '에 찾아왔어(바로 앞 나레이션 참고). 찾아온 이유를 자연스럽게 말하며 먼저 말을 걸어.';
+    else if ((mode === 'greet' || mode === 'join') && G.meet && G.meet.place === 'room' && bedOf(cid) === 'room') task = iga(ME()) + ' 방금 같이 쓰는 방에 들어왔어. ' + n + iga(n).slice(n.length) + ' ' + josa(ME(), '을', '를') + ' 알아보고 하던 일과 기분에 맞게 먼저 반응해.';
     else if (mode === 'greet' || mode === 'join') task = G.meet && G.meet.place === 'room' ? n + iga(n).slice(n.length) + ' ' + ME() + '의 방에 막 찾아왔어. 찾아온 이유를 자연스럽게 말하며 먼저 말을 걸어.' : iga(ME()) + ' 방금 ' + P.n + '에 왔어. ' + n + iga(n).slice(n.length) + ' ' + josa(ME(), '을', '를') + ' 알아보고 지금 하던 일과 기분에 맞게 먼저 반응해.';
     else if (mode === 'confess') task = iga(ME()) + ' 방금 ' + n + '에게 진심으로 고백했어. ' + (extra.ok ? n + eunneun(n).slice(n.length) + ' 이 고백을 받아들여. 오랫동안 쌓인 마음이 터지는 순간처럼, 설레고 따뜻하게. 결과는 바꾸지 마.' : n + eunneun(n).slice(n.length) + ' 아직 마음의 준비가 안 돼서 이번 고백은 정중하게 미뤄. ' + iga(ME()) + ' 싫은 건 아니라는 게 느껴지게, 하지만 분명히. 결과는 바꾸지 마.') + ' 고정: 줄에 이 고백을 꼭 적어.';
     else if (mode === 'last') task = iga(ME()) + ' 방금 한 말·행동에 반응하되, 이제 ' + n + iga(n).slice(n.length) + ' 가 봐야 할 시간이야. 아쉬움을 담아 자연스럽게 대화를 마무리해. 끝: 예.';
@@ -563,7 +617,7 @@
   function buildXPrompt(cid, mode) {
     const c = C(cid), r = R(cid), n = c.n, ga = iga(n).slice(n.length), P = D.places[G.meet ? G.meet.place : 'lounge'];
     const blocks = [];
-    blocks.push('[세계]\n' + D.WORLD);
+    blocks.push(worldBlock());
     blocks.push('[인물: ' + n + ']\n' + c.sheet);
     const know = D.LI.map((l) => {
       const L = C(l), rr = R(l);
@@ -580,7 +634,7 @@
     const rum = G.rumors.slice(-RUMORS_SHOW);
     if (rum.length) blocks.push('[' + D.HOME + ' 소문]\n' + rum.map((x) => '- [' + x.d + '일째] ' + x.t).join('\n'));
     let task;
-    if ((mode === 'greet' || mode === 'join') && G.meet && G.meet.sleep && G.meet.sleep[cid]) task = sleepGreet(n);
+    if ((mode === 'greet' || mode === 'join') && G.meet && G.meet.sleep && G.meet.sleep[cid]) task = sleepGreet(n, cid);
     else if (mode === 'greet' || mode === 'join') task = iga(ME()) + ' 방금 ' + P.n + '에 왔어. ' + n + ga + ' 하던 일을 하면서 먼저 말을 걸어.';
     else if (mode === 'last') task = iga(ME()) + ' 방금 한 말에 대답하고, 이제 하던 일로 돌아가야 해서 수다를 마무리해. 끝: 예.';
     else task = iga(ME()) + ' 방금 한 말·행동에 이어서 ' + josa(n, '으로서', '로서') + ' 대답해.';
@@ -618,7 +672,7 @@
     return ALL().filter((c) => !p.includes(c) && whereIs(c) && D.places[whereIs(c)]);
   }
   function elsewhereText(m) {
-    return joinables(m).map((c) => C(c).n + '(' + (isX(c) ? '조연 · ' : '') + (whereIs(c) === m.place ? '같은 ' + D.places[m.place].n + ' 안, 조금 떨어진 곳' : D.places[whereIs(c)].n) + ')').join(', ');
+    return joinables(m).map((c) => C(c).n + '(' + (isX(c) ? '조연 · ' : '') + (whereIs(c) === m.place ? (G.slot === 3 ? '같은 방에서 자는 중' : '같은 ' + D.places[m.place].n + ' 안, 조금 떨어진 곳') : D.places[whereIs(c)].n) + ')').join(', ');
   }
   // 「합류:」 줄: 자리에 없던 사람이 찾아와 끼는 경우 (인사·고백 차례엔 없음)
   function joinLine(m, mode) {
@@ -663,7 +717,7 @@
     extra = extra || {};
     const m = G.meet, P = D.places[m.place], n = party.length;
     const lis = party.filter((c) => !isX(c));
-    const blocks = ['[세계]\n' + D.WORLD];
+    const blocks = [worldBlock()];
     // 사람이 많을수록 한 사람 몫의 기억을 줄여서 기억 공간(BUDGET)에 맞춤
     const base = String(D.WORLD || '').length + party.reduce((s, c) => s + String(C(c).sheet || '').length, 0) + 2800;
     const cap = Math.max(160, Math.min(Math.floor(2400 / n), Math.floor(Math.max(0, BUDGET * 0.62 - base) / n)));
@@ -692,7 +746,7 @@
     const ml = meLoveOf();
     if (ml && lis.some((c) => stageOf(c) >= 2)) blocks.push('[연애·스킨십할 때 ' + ME() + '] (가까운 인물은 이미 알아. 자연스럽게 맞춰 줘)\n' + clipHead(ml, 600));
     let nowTxt = nowText() + ' · ' + P.n + ' (' + P.d + '). 지금 이 자리에 있는 사람: ' + ME() + ', ' + namesOf(party) + '.';
-    nowTxt += sleepText(party);
+    nowTxt += sleepText(party) + mateText(party);
     if (G.lover) nowTxt += ' ' + eunneun(ME()) + ' 지금 ' + C(G.lover).n + josa(C(G.lover).n, '과', '와').slice(C(G.lover).n.length) + ' 사귀는 중이고, 모두 그걸 알아.';
     nowTxt += evNow();
     blocks.push('[지금]\n' + nowTxt);
@@ -702,7 +756,9 @@
     if (rum.length) blocks.push('[' + D.HOME + ' 소문] (' + D.HOME + ' 사람들이 다 아는 일. 마음이 있다면 질투하거나 신경 써도 돼)\n' + rum.map((x) => '- [' + x.d + '일째] ' + x.t).join('\n'));
     const all = namesOf(party);
     let task;
-    if (mode === 'greet') task = iga(ME()) + ' 방금 ' + P.n + '에 왔어. 거기 있던 ' + all + iga(all).slice(all.length) + ' 저마다 하던 일과 기분에 맞게 ' + josa(ME(), '을', '를') + ' 알아보고 반응해. 서로 나누던 이야기가 있었다면 자연스럽게 이어 가도 돼.';
+    if (mode === 'greet' && m.sleep && party.every((c) => m.sleep[c])) task = iga(ME()) + ' 새벽에 ' + P.n + ' 앞에 왔어. ' + all + eunneun(all).slice(all.length) + ' 방 안에서 자고 있어서 ' + iga(ME()) + ' 온 걸 아직 몰라. 고요한 새벽 분위기와 방 안팎의 모습만 나레이션으로 그려. 다들 자는 중이라 대사 줄은 안 써도 돼(잠꼬대는 괜찮아). 표정은 모두 n. ' + ME() + '의 행동은 지어내지 마.';
+    else if (mode === 'greet') task = iga(ME()) + ' 방금 ' + P.n + '에 왔어. 거기 있던 ' + all + iga(all).slice(all.length) + ' 저마다 하던 일과 기분에 맞게 ' + josa(ME(), '을', '를') + ' 알아보고 반응해. 서로 나누던 이야기가 있었다면 자연스럽게 이어 가도 돼.';
+    else if (mode === 'join' && m.joinKind === 'back') task = namesOf(party) + iga(C(party[party.length - 1]).n).slice(C(party[party.length - 1]).n.length) + ' 방금 ' + P.n + (G.slot === 3 ? '에 자러 들어왔어' : '에 돌아왔어') + '(일정대로 이곳에 올 때가 됐어. 바로 앞 나레이션엔 안 나왔어). ' + iga(ME()) + ' 혼자 있던 걸 보고 저마다 자연스럽게 먼저 말을 걸어.';
     else if (mode === 'join' && m.joinKind === 'visit') task = namesOf(party) + iga(C(party[party.length - 1]).n).slice(C(party[party.length - 1]).n.length) + ' 방금 ' + iga(ME()) + ' 혼자 있던 ' + P.n + '에 찾아왔어(바로 앞 나레이션 참고). 저마다 찾아온 이유와 기분에 맞게 먼저 말을 걸어.';
     else if (mode === 'join' && !party.some((c) => !(extra.newc || []).includes(c))) task = iga(ME()) + ' 방금 ' + P.n + '에 들어왔어. 거기 있던 ' + all + iga(all).slice(all.length) + ' 저마다 하던 일과 기분에 맞게 ' + josa(ME(), '을', '를') + ' 알아보고 반응해.';
     else if (mode === 'join') {
@@ -890,7 +946,7 @@
 
   /* ───────── 대화 중 장소 옮기기 ───────── */
   // 대화하다가 옮겨 갈 수 있는 곳 (행사 장소는 행사 밤에만)
-  function movePlaces() { return Object.keys(D.places).filter((id) => id !== 'festival' || festNight()); }
+  function movePlaces() { return Object.keys(D.places).filter((id) => (id !== 'festival' || festNight()) && !D.places[id].hide); }
   const pnorm = (s) => String(s || '').replace(/[\s()（）「」『』"'“”‘’.,!?~·:：*]/g, '').toLowerCase();
   // 장소 이름(또는 id) → id. exact면 거의 같은 이름만
   function placeIdOf(v, exact) {
@@ -936,6 +992,9 @@
   /* ───────── 시간·일정 ───────── */
   function whereIs(cid) {
     if (festNight()) return isX(cid) ? null : 'festival';
+    // 📍 방금 같이 있던 곳에 다음 때까지 머물러
+    const sy = G.stay && G.stay[cid];
+    if (sy && absNow() < sy.until && D.places[sy.p] && !D.places[sy.p].hide) return sy.p;
     if (G.slot === 3) return bedOf(cid); // 🌌 새벽엔 다들 자기 방에서 자
     const c = C(cid);
     if (isX(cid)) return c.at[G.slot] || null;
@@ -1104,6 +1163,7 @@
     G.min = min;
     G.slot = slotAt(min);
     G.finPending = false;
+    G.stay = {};
     if (G.meet && (d0 !== day || m0 !== min)) {
       putMeet({ r: 'sys', t: stamp(G.meet.place) });
       putMeet({ r: 'note', k: 'time', t: '⏰ 시간을 ' + day + '일째 ' + clockOf(min) + '로 바꿨어' });
@@ -1128,6 +1188,111 @@
       else showMap();
       K.toast('⏰ ' + G.day + '일째 ' + clockOf(G.min) + '로 바꿨어', 'gold', 2000);
     };
+  }
+
+  /* ───────── 🛏️ 방 배정 ───────── */
+  function roomsModal() {
+    if (busy || !G) return;
+    const people = ALL();
+    const N = Math.max(2, people.length);
+    // 지금 방 배정 → 사람마다 고른 값 ('me' = 내 방, '1'~'N' = 같이 쓰는 방, '' = 혼자)
+    const pick = {}, names = {};
+    let k = 0;
+    roomsOf().forEach((g) => {
+      const who = (g.who || []).filter((x) => x === 'me' || people.includes(x));
+      const ppl = who.filter((x) => x !== 'me');
+      if (!ppl.length) return;
+      if (who.includes('me')) { ppl.forEach((c) => (pick[c] = 'me')); return; }
+      if (ppl.length === 1 && !String(g.n || '').trim()) return;
+      k++;
+      ppl.forEach((c) => (pick[c] = String(k)));
+      names[k] = String(g.n || '').trim();
+    });
+    const opts = (v) => '<option value="me"' + (v === 'me' ? ' selected' : '') + '>🛏️ 내 방 (나랑 같이)</option>' + Array.from({ length: N }, (_, i) => '<option value="' + (i + 1) + '"' + (v === String(i + 1) ? ' selected' : '') + '>' + (i + 1) + '번 방</option>').join('') + '<option value=""' + (!v ? ' selected' : '') + '>혼자 쓰는 방</option>';
+    const box = K.modal('<h2>🛏️ 방 배정</h2><p class="hint">새벽(0~6시)엔 다들 자기 방에서 자. 같은 방을 쓰는 사람끼리 같은 번호를 골라 줘. 나랑 같은 방이면 「내 방」.</p>' +
+      '<div class="rmrows"><div class="rmrow me"><b>' + esc(ME()) + '</b><span class="dim">🛏️ 내 방</span></div>' +
+      people.map((c) => '<label class="rmrow"><img src="' + img(c + '_n') + '" alt=""><b>' + esc(C(c).n) + '</b>' + (isX(c) ? '<small class="dim">조연</small>' : '') + '<select data-c="' + c + '">' + opts(pick[c] || '') + '</select></label>').join('') + '</div>' +
+      '<div id="rmNames"></div>' +
+      '<div class="mbtns left"><button type="button" class="btn ghost small" data-a="ai">✨ 설정 글 보고 AI가 나누기</button><button type="button" class="btn ghost small" data-a="reset">처음대로 (한 명씩)</button></div>' +
+      '<div class="mbtns"><button class="btn ghost" data-a="x">취소</button><button class="btn main" data-a="ok">저장</button></div>', { box: 'set', closeOnBg: true });
+    const sels = () => Array.from(box.querySelectorAll('select[data-c]'));
+    // 두 명 이상 고른 방에만 이름 칸
+    const drawNames = () => {
+      box.querySelectorAll('#rmNames input').forEach((x) => (names[x.dataset.rn] = x.value));
+      const cnt = {};
+      sels().forEach((s) => { if (s.value && s.value !== 'me') (cnt[s.value] = cnt[s.value] || []).push(C(s.dataset.c).n); });
+      const ks = Object.keys(cnt).sort((a, b) => a - b);
+      box.querySelector('#rmNames').innerHTML = ks.length ? '<p class="hint">방 이름 (비우면 「' + esc(cnt[ks[0]].join('·')) + '의 방」처럼)</p>' + ks.map((x) => '<label class="line">' + x + '번 방 <small class="dim">' + esc(cnt[x].join('·')) + '</small><input data-rn="' + x + '" maxlength="20" placeholder="예: 102호" value="' + esc(names[x] || '') + '"></label>').join('') : '';
+    };
+    drawNames();
+    box.querySelectorAll('select[data-c]').forEach((s) => (s.onchange = drawNames));
+    box.querySelector('[data-a=x]').onclick = () => K.closeModal();
+    box.querySelector('[data-a=reset]').onclick = () => { sels().forEach((s) => (s.value = '')); drawNames(); };
+    box.querySelector('[data-a=ai]').onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '✨ 읽는 중…';
+      try {
+        const got = await guessRooms();
+        if (!got.length) throw new Error('설정 글에서 방 나누기를 못 찾았어. 직접 골라 줘.');
+        sels().forEach((s) => (s.value = ''));
+        let n = 0;
+        got.forEach((g) => {
+          const mine = g.who.includes('me'), ppl = g.who.filter((x) => x !== 'me');
+          if (mine) { ppl.forEach((c) => { const s = box.querySelector('select[data-c="' + c + '"]'); if (s) s.value = 'me'; }); return; }
+          if (ppl.length < 2 && !g.n) return;
+          n++;
+          names[n] = g.n || '';
+          ppl.forEach((c) => { const s = box.querySelector('select[data-c="' + c + '"]'); if (s) s.value = String(n); });
+        });
+        box.querySelectorAll('#rmNames input').forEach((x) => (x.value = names[x.dataset.rn] || ''));
+        box.querySelector('#rmNames').innerHTML = '';
+        drawNames();
+        K.toast('✨ 나눠 봤어. 맞는지 보고 저장해 줘', 'good', 2500);
+      } catch (x) { if (x.name !== 'AbortError') K.toast(esc(x.message || String(x)), 'bad', 4000); }
+      btn.disabled = false;
+      btn.textContent = '✨ 설정 글 보고 AI가 나누기';
+    };
+    box.querySelector('[data-a=ok]').onclick = () => {
+      box.querySelectorAll('#rmNames input').forEach((x) => (names[x.dataset.rn] = x.value));
+      const mine = [], grp = {};
+      sels().forEach((s) => { if (s.value === 'me') mine.push(s.dataset.c); else if (s.value) (grp[s.value] = grp[s.value] || []).push(s.dataset.c); });
+      const rooms = [];
+      if (mine.length) rooms.push({ n: '', who: ['me'].concat(mine) });
+      Object.keys(grp).sort((a, b) => a - b).forEach((x) => rooms.push({ n: String(names[x] || '').trim().slice(0, 20), who: grp[x] }));
+      if (G.world) G.world.rooms = rooms; else G.rooms = rooms;
+      ensureBeds();
+      touch();
+      K.closeModal();
+      if (G.meet && !$('#scene').hidden) { renderName(); renderInput(); } else showMap();
+      K.toast('🛏️ 방 배정을 저장했어', 'good', 2000);
+    };
+  }
+  // ✨ 세계 설정 글을 AI가 읽고 같은 방 쓰는 사람을 묶어 봄 → [{ n, who: ['me', id…] }]
+  async function guessRooms() {
+    const people = ALL();
+    const sys = '너는 연애 시뮬레이션 게임의 설정 담당이야. 요청한 형식만 써. 한국어로만 써.';
+    const user = '[세계 설정]\n' + D.WORLD + '\n\n[사람들]\n나: ' + ME() + '\n' + people.map((c) => C(c).n + ' (' + [C(c).sp, C(c).role].filter(Boolean).join(', ') + ')').join('\n') +
+      '\n\n위 설정에서 누가 누구랑 같은 방을 쓰는지 정리해 줘. 설정에 적힌 대로 쓰고, 적혀 있지 않은 사람은 혼자 쓰는 방으로 둬. 한 줄에 방 하나씩, 「방 이름: 이름, 이름」 꼴로. 방 이름을 모르면 「방」이라고만 써. ' + ME() + '도 꼭 한 방에 넣어. 다른 말은 쓰지 마.';
+    const r = await ai(sys, user, { tok: 700, temp: 0.2 });
+    const byName = [[ME(), 'me'], ['나', 'me']].concat(people.map((c) => [C(c).n, c])).filter((x) => x[0]).sort((a, b) => b[0].length - a[0].length);
+    const out = [];
+    String(r.text || '').split('\n').forEach((l) => {
+      const m = l.trim().replace(/^(?:[-*•]+|\d+[.)])\s*/, '').replace(/\*\*/g, '').match(/^(.{0,24}?)\s*[:：]\s*(.+)$/);
+      if (!m) return;
+      const who = [];
+      m[2].split(/[,，、/·|]+|\s+/).forEach((part) => {
+        const raw = part.trim().replace(/\(.*?\)|[()「」"'*.]/g, '');
+        if (!raw) return;
+        // 이름 그대로 → 안 맞으면 뒤에 붙은 말(와·랑·이랑…)을 떼고
+        const f = [raw, raw.replace(/(이랑|하고|랑|와|과|님|씨|이)$/, '')].map((t) => byName.find((x) => x[0] === t)).find(Boolean);
+        if (f && !who.includes(f[1])) who.push(f[1]);
+      });
+      if (!who.length) return;
+      const n = m[1].replace(/[*「」"]/g, '').trim();
+      out.push({ n: /^(방|내\s*방|.*의\s*방)$/.test(n) ? '' : n.slice(0, 20), who });
+    });
+    return out;
   }
 
   /* ───────── ⏪ 하루 저장점 (그날이 시작될 때 모습) · 📑 복제 ───────── */
@@ -1209,6 +1374,7 @@
     G.min = WAKE;
     G.slot = slotAt(WAKE);
     G.meet = null;
+    G.stay = {};
     confessMode = false;
     actMode = false;
     startDay();
@@ -1394,14 +1560,17 @@
   }
   function showMap() {
     if (!G) return;
+    ensureBeds();
     screen('map');
     $('#map').style.backgroundImage = D.ART ? 'linear-gradient(rgba(4, 12, 26, .7), rgba(4, 12, 26, .92)), url(' + img(D.places[D.MAP[0]].bg) + ')' : '';
     $('#mWhen').innerHTML = '<b>' + G.day + '일째</b> · ' + SLOT_E[G.slot] + ' ' + (G.slot === 3 ? '' : slotName(G.slot) + ' ') + '<span class="clk">' + clockOf(G.min) + '</span>' + evTag(true);
     $('#mAlbum').hidden = !(G.album && G.album.length);
     const fest = festNight(), night = G.slot === 3 && !fest;
     // 장소 (🌌 새벽엔 다들 자는 방이 먼저)
-    const beds = night ? ALL().map(bedOf).filter((p, i, a) => p !== 'room' && D.places[p] && a.indexOf(p) === i) : [];
-    const list = fest ? ['festival'] : beds.concat(D.MAP.filter((p) => !beds.includes(p)));
+    const beds = night ? ALL().map(bedOf).filter((p, i, a) => D.places[p] && a.indexOf(p) === i) : [];
+    // 지도에 없는 곳(방금 같이 간 방, 룸메가 있는 내 방)에 누가 있으면 그 곳도
+    const here = fest ? [] : ALL().map(whereIs).filter((p, i, a) => p && D.places[p] && !D.places[p].hide && p !== 'festival' && a.indexOf(p) === i && !beds.includes(p) && !D.MAP.includes(p));
+    const list = fest ? ['festival'] : beds.concat(here, D.MAP.filter((p) => !beds.includes(p)));
     $('#mPlaces').innerHTML = list.map((p) => {
       const who = fest ? D.LI : peopleAt(p), xs = fest ? [] : xAt(p), zz = night ? ' zz' : '';
       const faces = who.map((c) => '<img class="' + zz + '" src="' + img(c + '_n') + '" alt="' + C(c).n + '" title="' + C(c).n + (night ? ' (자는 중)' : '') + '">').join('') + xs.map((c) => '<img class="x' + zz + (xDone(c) ? ' done' : '') + '" src="' + img(c + '_n') + '" alt="' + C(c).n + '" title="' + C(c).n + (night ? ' (자는 중)' : ' (수다)') + '">').join('');
@@ -1420,7 +1589,8 @@
     }).join('') : ''));
     setTab(curTab);
     const nx = nextSlotAt();
-    $('#mRoom').innerHTML = '🛏️ 내 방 <small>(혼자 · 누가 올 수도)</small>';
+    const inRoom = peopleAt('room').concat(xAt('room'));
+    $('#mRoom').innerHTML = '🛏️ 내 방 <small>(' + (inRoom.length ? esc(namesOf(inRoom)) + (G.slot === 3 ? ' 자는 중' : ' 있어') : '혼자 · 누가 올 수도') + ')</small>';
     $('#mSkip').innerHTML = '⏩ ' + slotName((G.slot + 1) % 4) + '까지 <small>(' + clockOf(nx) + ')</small>';
     $('#mSleep').innerHTML = (G.min < 360 ? '🌅 아침까지 자기' : '🌙 자고 내일 아침으로') + ' <small>(' + clockOf(WAKE) + ')</small>';
     $('#mRow').hidden = fest;
@@ -1581,7 +1751,7 @@
   }
   function buildSoloPrompt(mode) {
     const m = G.meet, P = D.places[m.place];
-    const blocks = ['[세계]\n' + D.WORLD];
+    const blocks = [worldBlock()];
     let nowTxt = nowText() + ' · ' + P.n + ' (' + P.d + '). 지금 이 자리엔 ' + ME() + ' 혼자야.';
     if (G.slot === 3) nowTxt += ' 다들 자기 방에서 자는 시간이야.';
     if (G.lover) nowTxt += ' ' + eunneun(ME()) + ' ' + C(G.lover).n + josa(C(G.lover).n, '과', '와').slice(C(G.lover).n.length) + ' 사귀는 중이야.';
@@ -1629,7 +1799,7 @@
     carry.forEach((e) => r.log.push(e)); // 바로 앞 상황 (내 행동 + 나레이션)
     list.slice(1).forEach((c) => { addMember(c, rec); carry.forEach((e) => R(c).log.push(e)); });
     list.forEach((c) => (m.moods[c] = 'n'));
-    if (G.slot === 3) list.forEach((c) => { if (m.place === bedOf(c)) (m.sleep = m.sleep || {})[c] = true; });
+    if (G.slot === 3 && kind === 'arrive') list.forEach((c) => { if (m.place === bedOf(c)) (m.sleep = m.sleep || {})[c] = true; }); // 내가 들어간 방에서 자던 사람
     m.newc = list.slice();
     m.joinKind = kind;
     m.talk = 0;
@@ -1665,19 +1835,23 @@
       p.parts.forEach((x) => L.push(x));
       m.sugg = p.sugg;
       // 🕐 시간
+      let back = [];
       if (mode !== 'greet') {
         const ti = passTime(p.mins != null ? p.mins : SOLO_MIN, (e) => L.push(e), m);
         if (ti.slotChanged && festNight()) { arrive = []; m.ended = true; L.push({ r: 'note', k: 'time', t: D.FEST.e + ' ' + D.FEST.n + ' 밤이 됐어! 🚪 자리 뜨기를 누르고 같이 갈 사람을 골라 봐' }); }
+        // 때가 바뀌어 일정대로 이곳에 올 사람(새벽에 룸메가 자러 들어오는 것처럼)
+        else if (ti.slotChanged && !arrive.length) back = peopleAt(m.place).concat(xAt(m.place));
       }
       // 🚪 누가 찾아옴 / 사람 있는 곳에 들어감
       if (!m.ended && mode !== 'greet') {
         const can = joinables(m);
-        const came = arrive.length ? arrive : p.join.filter((x) => can.includes(x));
+        const came = arrive.length ? arrive : back.length ? back : p.join.filter((x) => can.includes(x));
         if (came.length) {
           const carry = (meLine ? [meLine] : []).concat(p.parts);
-          soloToMeet(came, arrive.length ? 'arrive' : 'visit', rec, carry);
+          const kind = arrive.length ? 'arrive' : back.length ? 'back' : 'visit';
+          soloToMeet(came, kind, rec, carry);
           const cn = namesOf(partyOf(m));
-          const note = { r: 'note', k: 'join', t: arrive.length ? '👥 ' + D.places[m.place].n + '에 있던 ' + cn + josa(cn, '과', '와').slice(cn.length) + ' 같이 있게 됐어' : '🚪 ' + cn + iga(cn).slice(cn.length) + ' 찾아왔어' };
+          const note = { r: 'note', k: 'join', t: kind === 'arrive' ? '👥 ' + D.places[m.place].n + '에 있던 ' + cn + josa(cn, '과', '와').slice(cn.length) + ' 같이 있게 됐어' : kind === 'back' ? '🚪 ' + cn + iga(cn).slice(cn.length) + ' ' + (G.slot === 3 ? '자러 ' : '') + '들어왔어' : '🚪 ' + cn + iga(cn).slice(cn.length) + ' 찾아왔어' };
           L.push(note);
           pushTo(partyOf(m), note);
           chain = true;
@@ -1713,6 +1887,7 @@
   function showScene(resume) {
     const m = G.meet;
     if (!m) return showMap();
+    ensureBeds();
     const c = C(m.cid);
     screen('scene');
     setBg();
@@ -2233,6 +2408,12 @@
       if (isGroup(m) || gk.length > 1) { if (gk.length) K.toast(gk.map((x) => esc(C(x).n) + ' ' + (gs[x] > 0 ? '❤️ +' : '💔 ') + gs[x]).join(' · '), gk.some((x) => gs[x] > 0) ? 'good' : 'bad', 2600); }
       else if (m.gain) K.toast(c.n + ' ' + (m.gain > 0 ? '❤️ +' : '💔 ') + m.gain, m.gain > 0 ? 'good' : 'bad', 2200);
     }
+    // 📍 같이 있던 사람들은 다음 때(아침·낮·밤·새벽이 바뀔 때)까지 이 자리에 있어
+    if (!m.solo && D.places[m.place] && m.place !== 'festival') {
+      const until = (G.day - 1) * DAY_MIN + nextSlotAt();
+      if (!G.stay) G.stay = {};
+      partyOf(m).forEach((c) => (G.stay[c] = { p: m.place, until }));
+    }
     // 시간은 대화하면서 알아서 흘렀으니, 자리를 떠도 시계는 그대로
     G.meet = null;
     touch();
@@ -2506,7 +2687,7 @@
   function freshStart() {
     const rel = {};
     ALL().forEach((c) => (rel[c] = relInit(c)));
-    Object.assign(G, { rel, day: 1, slot: 0, min: WAKE, meet: null, rumors: [], lover: null, free: false, finished: false, xdone: {}, self: { log: [] }, snaps: [], finPending: false, endPending: false });
+    Object.assign(G, { rel, day: 1, slot: 0, min: WAKE, stay: {}, meet: null, rumors: [], lover: null, free: false, finished: false, xdone: {}, self: { log: [] }, snaps: [], finPending: false, endPending: false });
   }
   // 그림을 다 그리고 '게임 시작'을 누르면 (세계를 만든 그 저장으로)
   function startWorld(W) {
@@ -2808,7 +2989,7 @@
       '<div class="mbtns left"><label class="btn ghost small">' + ((G.world ? G.world.me.ref : a.meRef) ? '바꾸기' : '내 그림 넣기') + '<input type="file" accept="image/*" id="setMeRef" hidden></label>' + ((G.world ? G.world.me.ref : a.meRef) ? '<button class="btn ghost small" id="setMeRefDel">빼기</button>' : '') + '</div></div></div>' +
       '<p class="hint">' + (provs.includes('grok') ? '✍️ 그림 프롬프트는 그록이 써.' : '그록 키(XAI_KEY)가 없어서 그림 프롬프트는 노벨AI 글 AI가 대신 써.') + '</p>' +
       (G.world ? '<h3>🌍 이 세계</h3><div class="mbtns left"><button class="btn ghost" id="setArt">🎨 그림 보기·다시 그리기</button>' + (evMode() ? '<button class="btn ghost" id="setEnd">📖 지금 엔딩 보기</button>' : '') + '</div>' : '') +
-      '<h3>🕐 시간 · 저장점</h3><p class="hint">지금 ' + G.day + '일째 ' + clockOf(G.min) + ' · 돌아갈 수 있는 날 ' + (G.snaps || []).length + '개</p><div class="mbtns left"><button class="btn ghost" id="setClock">⏰ 시간 고치기</button><button class="btn ghost" id="setRewind">⏪ 날짜로 돌아가기</button><button class="btn ghost" id="setClone">📑 이 이야기 복제하기</button></div>' +
+      '<h3>🕐 시간 · 저장점</h3><p class="hint">지금 ' + G.day + '일째 ' + clockOf(G.min) + ' · 돌아갈 수 있는 날 ' + (G.snaps || []).length + '개</p><div class="mbtns left"><button class="btn ghost" id="setClock">⏰ 시간 고치기</button><button class="btn ghost" id="setRewind">⏪ 날짜로 돌아가기</button><button class="btn ghost" id="setClone">📑 이 이야기 복제하기</button><button class="btn ghost" id="setRooms">🛏️ 방 배정</button></div>' +
       '<label class="line">📑 이름표 <input id="setTag" placeholder="예: 고백 루트, 친구 루트" maxlength="30" value="' + esc(G.tag || '') + '"></label><p class="hint">저장 목록에 같이 보여. 복제본끼리 헷갈리지 않게 붙여 둬.</p>' +
       '<h3>💾 저장</h3><div class="mbtns left"><button class="btn ghost" id="setExport">백업 파일로 내보내기</button><label class="btn ghost">백업 파일 불러오기<input id="setImport" type="file" accept=".json,application/json" hidden></label></div>' +
       '<h3>🏠 처음으로</h3><div class="mbtns left"><button class="btn ghost" id="setTitle">처음 화면으로</button><button class="btn danger" id="setNew">' + (G.world ? '같은 세계로 처음부터' : '새 여름 시작') + '</button></div>' +
@@ -2877,6 +3058,7 @@
     box.querySelector('#setClock').onclick = () => { K.closeModal(); timeModal(); };
     box.querySelector('#setRewind').onclick = () => { K.closeModal(); rewindModal(); };
     box.querySelector('#setClone').onclick = () => { K.closeModal(); cloneHere(); };
+    box.querySelector('#setRooms').onclick = () => { K.closeModal(); roomsModal(); };
     box.querySelector('#setTag').onchange = (e) => { G.tag = e.target.value.trim().slice(0, 30); touch(); };
     box.querySelector('#verReload').onclick = () => { flush(); location.reload(); };
     checkVersion(box);
@@ -2922,6 +3104,7 @@
     const box = K.modal('<h2>❓ 하는 법</h2><ul class="help">' +
       '<li><b>🕐 시간은 시계로 흘러.</b> 대화하면 AI가 흐른 시간을 정해 (몇 마디는 몇 분, 같이 밥을 먹으면 2시간쯤, 잠들면 아침까지). 자정을 넘기면 대화 중에도 다음 날이 돼. 아침 6시·낮 12시·밤 6시·새벽 0시부터 사람들이 있는 곳이 바뀌어. 지도의 ⏩로 건너뛸 수 있고, 위의 날짜·시각을 누르면 시간을 직접 고칠 수 있어.</li>' +
       '<li><b>🌌 새벽(0~6시)</b>엔 다들 자기 방에서 자. 찾아가서 깨우거나 장난칠 수 있어. <b>🛏️ 내 방</b>이나 아무도 없는 곳에선 혼자 지낼 수 있어 (나레이션으로 흘러가고, 자거나 누가 찾아오기도 해).</li>' +
+      '<li><b>🛏️ 방 배정</b>(⚙️ 설정)에서 같은 방을 쓰는 사람을 묶을 수 있어. 나랑 같은 방이면 새벽에 내 방에서 같이 자. 같이 옮겨 간 곳에서 자리를 뜨면, 그 사람은 다음 때까지 거기 있어.</li>' +
       '<li><b>⏪ 날짜로 돌아가기 · 📑 복제</b>는 ⚙️ 설정에 있어. 하루가 시작될 때마다 그날 아침으로 돌아갈 수 있는 저장점이 생겨.</li>' +
       '<li><b>말은 자유롭게.</b> 🎭를 켜면 행동(*별표*)으로 들어가. 노란 추천 대답을 눌러도 돼.</li>' +
       '<li><b>입력칸을 비우고 ▶ 이어서</b>를 누르면 말 없이 이야기가 이어져. 대화 횟수는 안 줄고, 호감도도 안 변해.</li>' +
@@ -2991,7 +3174,7 @@
     $$('#map .tab').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
     $('#mPlaces').onclick = (e) => { const b = e.target.closest('[data-place]'); if (b) goPlace(b.dataset.place); };
     $('#mPeople').onclick = (e) => { const b = e.target.closest('[data-go]'); if (b) goPerson(b.dataset.go); };
-    $('#mRoom').onclick = () => meetSolo('room');
+    $('#mRoom').onclick = () => (peopleAt('room').length || xAt('room').length ? goPlace('room') : meetSolo('room')); // 룸메가 있으면 같이, 없으면 혼자
     $('#mSkip').onclick = () => skipTo(nextSlotAt());
     $('#mSleep').onclick = () => sleepSkip();
     $('#mWhen').onclick = () => timeModal();
@@ -3054,6 +3237,6 @@
     providers: () => provs.slice(), get G() { return G; },
   };
   // 테스트용 손잡이
-  window.__abyss = { get G() { return G; }, set G(v) { G = v; }, parseReply, looksLikeAction, buildPrompt, buildGroupPrompt, partyOf, pickTarget, goPlace, undoTurn, retryTurn, leave, peopleAt, xAt, meetSolo, skipTo, sleepSkip, passTime, rewindTo, rewindModal, cloneSave, timeModal, setClock, clockOf, resolveSnap, snapDay, bedOf, buildSoloPrompt, minsOf, D, startNew, showMap, meet, turn, send, endDay: () => skipTo(G.min < 360 ? WAKE : DAY_MIN + WAKE), rest: () => sleepSkip(), whereIs, ensureMemory, useWorld, queueScene, albumModal, showEnding, get BUDGET() { return BUDGET; } };
+  window.__abyss = { get G() { return G; }, set G(v) { G = v; }, parseReply, looksLikeAction, buildPrompt, buildGroupPrompt, partyOf, pickTarget, goPlace, undoTurn, retryTurn, leave, peopleAt, xAt, meetSolo, skipTo, sleepSkip, roomsModal, guessRooms, ensureBeds, roomsOf, roomsText, passTime, rewindTo, rewindModal, cloneSave, timeModal, setClock, clockOf, resolveSnap, snapDay, bedOf, buildSoloPrompt, minsOf, D, startNew, showMap, meet, turn, send, endDay: () => skipTo(G.min < 360 ? WAKE : DAY_MIN + WAKE), rest: () => sleepSkip(), whereIs, ensureMemory, useWorld, queueScene, albumModal, showEnding, get BUDGET() { return BUDGET; } };
   boot();
 })();
