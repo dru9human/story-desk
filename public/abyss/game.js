@@ -28,15 +28,16 @@
   const SCENE_AUTO = 1; // 대화 AI가 알아서 그리는 특별 장면은 만남마다 한 번까지
   // 🤝 특별 장면 상호작용 프롬프트 틀 (플레이어가 노벨AI에서 해 보고 잘 나온 것). 설정에서 고치고 더할 수 있어
   //   p: 기본 프롬프트 태그 · me: 플레이어도 한 사람으로 그릴 때만 그 칸 태그 (1인칭이면 플레이어 칸엔 성별 태그만 들어가)
+  //   by: 틀에서 누가 하는지 — 'player' 내가 상대에게 · 'partner' 상대가 나에게 · '' 같이. 이야기와 반대면 그록이 역할을 바꿔서 그려
   const DEFAULT_INTERACT = [
-    { n: '머리 쓰다듬기', p: 'POV, first person perspective, close-up, female focus, soft smile, gentle eyes, warm expression, male hand patting head, headpat, hair slightly ruffled, relaxed shoulders' },
-    { n: '볼 주무르기', p: 'POV face-to-face, soft lighting, 2::male hands on cheeks, press cheeks, cheek_hold::, tender gesture, gentle smile, hair flowing softly, subtle breath closeness, looking up' },
-    { n: '손 잡기', p: 'POV looking down hand, grabbing hand, fingers touching, gentle grip, female in front, smiling softly, hopeful expression, shared warmth' },
-    { n: '팔짱', p: 'POV, male out of frame, smiling softly, hopeful expression, shared warmth, 2::clinging::, 1.4::holding arm, locked arms, 2::leaning on shoulder::, looking up, close-up, happy, open mouth, blush, face focus' },
-    { n: '옷 잡아당기기', p: 'POV facing character, girl grabbing your sleeve, coat hem, clingy, vulnerable posture, seeking comfort, weak voice implied, quiet emotional pull, looking up' },
-    { n: '포옹', p: "2::POV, first-person perspective, hug with viewer, close embrace, character leaning into viewer's chest, arms around viewer's waist, arms out of frame, male body in frame, looking up at viewer, upward gaze, soft expression, warm eyes, blushing cheeks, gentle smile, intimate pose, head resting near viewer's chest, low-angle perspective, standing::" },
-    { n: '키스', p: '2::POV, first-person perspective, character kissing viewer, lips touching, intimate kiss, closed eyes, blushing cheeks, soft expression, male hands gently holding face, male hand fingers on cheeks, close-up face, warm lighting, depth of field, romantic mood, gentle atmosphere::' },
-    { n: '무릎베개', p: "3::from below, lap pillow::, light smile, blush, hand on another's head, looking down, looking at another", me: "faceless male, lying on another's lap, lying on person, over the knee, light smile, face to face, 2::looking at another::, smile" },
+    { n: '머리 쓰다듬기', by: 'player', p: 'POV, first person perspective, close-up, female focus, soft smile, gentle eyes, warm expression, male hand patting head, headpat, hair slightly ruffled, relaxed shoulders' },
+    { n: '볼 주무르기', by: 'player', p: 'POV face-to-face, soft lighting, 2::male hands on cheeks, press cheeks, cheek_hold::, tender gesture, gentle smile, hair flowing softly, subtle breath closeness, looking up' },
+    { n: '손 잡기', by: '', p: 'POV looking down hand, grabbing hand, fingers touching, gentle grip, female in front, smiling softly, hopeful expression, shared warmth' },
+    { n: '팔짱', by: 'partner', p: 'POV, male out of frame, smiling softly, hopeful expression, shared warmth, 2::clinging::, 1.4::holding arm, locked arms, 2::leaning on shoulder::, looking up, close-up, happy, open mouth, blush, face focus' },
+    { n: '옷 잡아당기기', by: 'partner', p: 'POV facing character, girl grabbing your sleeve, coat hem, clingy, vulnerable posture, seeking comfort, weak voice implied, quiet emotional pull, looking up' },
+    { n: '포옹', by: 'partner', p: "2::POV, first-person perspective, hug with viewer, close embrace, character leaning into viewer's chest, arms around viewer's waist, arms out of frame, male body in frame, looking up at viewer, upward gaze, soft expression, warm eyes, blushing cheeks, gentle smile, intimate pose, head resting near viewer's chest, low-angle perspective, standing::" },
+    { n: '키스', by: 'partner', p: '2::POV, first-person perspective, character kissing viewer, lips touching, intimate kiss, closed eyes, blushing cheeks, soft expression, male hands gently holding face, male hand fingers on cheeks, close-up face, warm lighting, depth of field, romantic mood, gentle atmosphere::' },
+    { n: '무릎베개', by: 'partner', p: "3::from below, lap pillow::, light smile, blush, hand on another's head, looking down, looking at another", me: "faceless male, lying on another's lap, lying on person, over the knee, light smile, face to face, 2::looking at another::, smile" },
   ];
   const interactsOf = (g) => ((g && g.ai && Array.isArray(g.ai.interact)) ? g.ai.interact : DEFAULT_INTERACT);
 
@@ -1745,18 +1746,19 @@
     const draw = () => {
       const list = interactsOf(G), grok = window.WORLD && window.WORLD.hasGrok();
       const box = K.modal('<h2>🤝 상호작용 프롬프트</h2>' +
-        '<p class="hint small">특별 장면을 그릴 때 그록이 이 목록을 봐. 머리 쓰다듬기·포옹 같은 순간이면 그 틀의 태그를 가중치(2::…::) 그대로 써서 그려. 1인칭(POV) 틀이면 내 칸에는 성별 태그만 넣어서 손·몸 일부만 나오게 해. 태그는 영어로 적어 줘.</p>' +
-        '<div class="ialist">' + list.map((t, i) => '<div class="iarow"><div class="iahead"><input data-ian="' + i + '" value="' + esc(t.n) + '" placeholder="이름"><button type="button" class="mini" data-iadel="' + i + '" title="지우기">✕</button></div>' +
+        '<p class="hint small">특별 장면을 그릴 때 그록이 이 목록을 봐. 머리 쓰다듬기·포옹 같은 순간이면 그 틀의 태그를 가중치(2::…::) 그대로 써서 그려. 이름 옆은 이 틀에서 누가 하는지야. 이야기에서 반대로 하면(상대가 나를 쓰다듬으면) 그록이 역할을 바꿔서 그리고, 내 눈으로 안 보이는 장면(상대가 내 뒤에서 안기)은 둘 다 나오게 그려. 1인칭(POV)이면 내 칸에는 성별 태그만 넣어. 태그는 영어로 적어 줘.</p>' +
+        '<div class="ialist">' + list.map((t, i) => '<div class="iarow"><div class="iahead"><input data-ian="' + i + '" value="' + esc(t.n) + '" placeholder="이름"><select data-iab="' + i + '" title="이 틀에서 누가 하는지">' + [['player', '내가 → 상대'], ['partner', '상대 → 나'], ['', '같이·모름']].map((o) => '<option value="' + o[0] + '"' + ((t.by || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select><button type="button" class="mini" data-iadel="' + i + '" title="지우기">✕</button></div>' +
           '<textarea data-iap="' + i + '" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="기본 프롬프트에 들어갈 태그">' + esc(t.p) + '</textarea>' +
           '<input data-iam="' + i + '" value="' + esc(t.me || '') + '" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="(무릎베개처럼 나도 한 사람으로 나올 때만) 내 칸 태그"></div>').join('') + '</div>' +
         '<div class="mbtns left"><button type="button" class="btn ghost small" data-a="add">＋ 직접 추가</button><button type="button" class="btn ghost small" data-a="reset">기본값으로</button></div>' +
         '<h3>✨ 그록한테 만들어 달라기</h3>' +
-        '<p class="hint small">위 목록을 예시로 보여 주고 같은 스타일로 만들어서 목록에 더해. ' + (grok ? '' : '그록 키가 없어서 노벨AI 글 AI가 대신 써.') + '</p>' +
+        '<p class="hint small">위 목록을 예시로 보여 주고 같은 스타일로 만들어서 목록에 더해. 양쪽으로 할 수 있는 건(백허그 등) \'(내가)\'·\'(상대가)\' 두 개로 만들어. ' + (grok ? '' : '그록 키가 없어서 노벨AI 글 AI가 대신 써.') + '</p>' +
         '<div class="pinadd"><input id="iaAsk" placeholder="예: 백허그, 업어 주기, 이마 맞대기 (비우면 알아서 3개)"><button type="button" class="btn" data-a="gen"' + (busyIA ? ' disabled' : '') + '>' + (busyIA ? '만드는 중…' : '✨ 만들기') + '</button></div>' +
         '<div class="mbtns"><button type="button" class="btn main" data-a="x">닫기</button></div>', { box: 'wide' });
       box.querySelectorAll('[data-ian]').forEach((el) => (el.oninput = () => { mine()[+el.dataset.ian].n = el.value.trim().slice(0, 20) || '이름 없음'; touch(); }));
       box.querySelectorAll('[data-iap]').forEach((el) => (el.oninput = () => { if (hangul.test(el.value)) { K.toast('태그는 영어로 적어 줘', 'bad', 2200); return; } mine()[+el.dataset.iap].p = el.value.slice(0, 1200); touch(); }));
       box.querySelectorAll('[data-iam]').forEach((el) => (el.oninput = () => { if (hangul.test(el.value)) { K.toast('태그는 영어로 적어 줘', 'bad', 2200); return; } const t = mine()[+el.dataset.iam]; if (el.value.trim()) t.me = el.value.slice(0, 600); else delete t.me; touch(); }));
+      box.querySelectorAll('[data-iab]').forEach((el) => (el.onchange = () => { const t = mine()[+el.dataset.iab]; if (el.value) t.by = el.value; else delete t.by; touch(); }));
       box.querySelectorAll('[data-iadel]').forEach((el) => (el.onclick = () => { mine().splice(+el.dataset.iadel, 1); touch(); draw(); }));
       box.querySelector('[data-a=add]').onclick = () => { mine().push({ n: '새 상호작용', p: '' }); touch(); draw(); setTimeout(() => { const t = document.querySelector('#modal.on [data-ian="' + (mine().length - 1) + '"]'); if (t) { t.focus(); t.select(); } }, 50); };
       box.querySelector('[data-a=reset]').onclick = async () => {
@@ -1771,7 +1773,7 @@
           const items = await window.WORLD.makeInteractions(interactsOf(G), ask);
           if (!items.length) throw new Error('그록이 새 상호작용을 못 만들었어. 다시 해 줘.');
           const list = mine();
-          items.forEach((x) => { if (!list.some((t) => t.n === x.n)) list.push(x.me ? x : { n: x.n, p: x.p }); });
+          items.forEach((x) => { if (list.some((t) => t.n === x.n)) return; const t = { n: x.n, p: x.p }; if (x.by) t.by = x.by; if (x.me) t.me = x.me; list.push(t); });
           touch();
           K.toast('✨ ' + items.map((x) => esc(x.n)).join(', ') + ' 추가했어', 'good', 3000);
         } catch (e) { if (e.name !== 'AbortError') K.toast(esc(e.message), 'bad', 5000); }

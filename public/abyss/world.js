@@ -553,7 +553,8 @@
     '- caption: a short Korean caption for the photo album (at most 20 characters), e.g. "관측창에서 첫 키스".',
     '- negative: extra things to avoid for this picture, or "".',
     '- All prompt fields are comma-separated English tags.',
-    '- interaction_templates (when given): prompt templates the player tested for romantic interactions (head pat, hand holding, hug, kiss ...). If this moment is one of them, set "template" to its name and build the picture from it: put its tags into "base" exactly, keeping weights like 2::...:: and its camera words (POV, first-person perspective ...), only changing gendered words (female/male/girl/boy) to fit the real partner and player; still write the partner\'s gender, appearance and expression in "partner". If the template camera is first-person (POV, first person, viewer), set "pov": true and "both": false: the player is the viewer and appears only as hands, arms or body edge, never as a full second person. If the template has "player" tags, set "both": true and put those tags into "me" instead. Otherwise "template": "" and "pov": false.',
+    '- interaction_templates (when given): prompt templates the player tested for romantic interactions (head pat, hand holding, hug, back hug, kiss ...). who_acts tells who does the action in the template: "player" = the player does it to the partner, "partner" = the partner does it to the player, "either" = both or unclear. If this moment is one of them, set "template" to its name and build the picture from it: keep its tags, weights like 2::...:: and camera words (POV, first-person perspective ...), only changing gendered words (female/male/girl/boy) to fit the real partner and player; still write the partner\'s gender, appearance and expression in "partner".',
+    '- Direction: read the recent dialogue and the moment to see who actually does the action to whom right now. If it is the reverse of the template\'s who_acts, swap the roles in the tags instead of copying them (e.g. "character hugging viewer" -> "viewer hugging character from behind"; "male hand patting head" -> the partner\'s hand patting the viewer). Keep a first-person camera only when the action is visible from the player\'s own eyes: then "pov": true and "both": false, and the player appears only as hands, arms or body edge. When it cannot be seen from the player\'s eyes (for example the partner hugging the player from behind, or the player lying on the partner\'s lap), draw it in third person: "pov": false, "both": true, and write the player\'s pose in "me" (use the template\'s "player" tags when they fit). Never show the player doing what the partner did, or the other way around. If no template fits, set "template": "" and "pov": false.',
     '- If "redraw" is given, the player wants this picture drawn again: follow redraw.request exactly, even when it means showing both characters (then set "both": true and write "me") or another camera. Keep the parts of redraw.previous_prompt that the request does not change.',
   ].join('\n');
 
@@ -2194,7 +2195,7 @@
     };
     if (o.ask) info.redraw = { request: String(o.ask).slice(0, 400), previous_prompt: o.prev || null };
     const tpl = (o.interactions || []).filter((t) => t && t.n && t.p).slice(0, 24);
-    if (tpl.length) info.interaction_templates = tpl.map((t) => ({ name: t.n, prompt: t.p, player: t.me || '' }));
+    if (tpl.length) info.interaction_templates = tpl.map((t) => ({ name: t.n, who_acts: t.by === 'player' || t.by === 'partner' ? t.by : 'either', prompt: t.p, player: t.me || '' }));
     // 요청 없이 '그대로 다시 뽑기'면 그록을 안 부르고 전 프롬프트를 그대로 씀
     const j = o.reuse ? { orient: o.reuse.orient, both: o.reuse.both, pov: o.reuse.pov, template: o.reuse.template || '', base: o.reuse.base, partner: o.reuse.partner, me: o.reuse.me, partner_negative: o.reuse.partnerNeg || '', me_negative: o.reuse.meNeg || '', negative: o.reuse.negative, caption: o.cap || '' }
       : await pjson(SCENE_SYS, JSON.stringify(info, null, 1), { tok: 1500, temp: 0.6, signal: o.signal });
@@ -2234,16 +2235,18 @@
 
   /* ───────── 상호작용 프롬프트 만들기 (그록) ───────── */
   const IA_SYS = [
-    'You write NovelAI Diffusion prompt templates for romantic interaction moments in a dating-sim game. Return ONLY one JSON object: {"items":[{"name":"","prompt":"","player":""}]}',
+    'You write NovelAI Diffusion prompt templates for romantic interaction moments in a dating-sim game. Return ONLY one JSON object: {"items":[{"name":"","by":"","prompt":"","player":""}]}',
     '- Follow the style of the given examples closely: comma-separated English Danbooru-style tags, NovelAI weights like 2::...:: where they help, a first-person POV camera when the player is the viewer (POV, first person perspective, the viewer\'s hands or body edge), and the partner\'s expression and pose.',
-    '- name: a short Korean name (at most 10 characters). prompt: the tags. player: tags for the player\'s own character slot only when the player must be drawn as a full person (like a lap pillow), otherwise "".',
-    '- Write one item for each interaction in asked_for (at most 6). If asked_for is empty, suggest 3 new common sweet interactions that are not already in the examples.',
+    '- name: a short Korean name (at most 12 characters). by: who does the action, "player" (the player does it to the partner) or "partner" (the partner does it to the player), "" when mutual. prompt: the tags. player: tags for the player\'s own character slot only when the player must be drawn as a full person, otherwise "".',
+    '- When an interaction can go both ways (back hug, head pat, kiss on the cheek, carrying on the back ...), write two items: one where the player does it (name ends with "(내가)", by "player") and one where the partner does it (name ends with "(상대가)", by "partner"), with the roles written correctly in the tags.',
+    '- Use a first-person POV only when the action is visible from the player\'s own eyes. When it is not (the partner hugging the player from behind, the player lying on the partner\'s lap ...), write a third-person template with both people and put the player\'s pose into "player".',
+    '- Write the items for each interaction in asked_for (at most 8 items). If asked_for is empty, suggest 3 new common sweet interactions that are not already in the examples.',
     '- Keep it romantic and wholesome: adults only, no nudity, no sexual acts, no fetish tags.',
   ].join('\n');
   async function makeInteractions(list, ask, signal) {
     const user = JSON.stringify({ examples: (list || []).slice(0, 12).map((t) => ({ name: t.n, prompt: t.p, player: t.me || '' })), asked_for: String(ask || '').slice(0, 300) }, null, 1);
     const j = await pjson(IA_SYS, user, { tok: 2500, temp: 0.6, signal });
-    return (Array.isArray(j.items) ? j.items : []).slice(0, 6).map((x) => ({ n: oneLine(x && x.name, 20), p: weightSafe(x && x.prompt), me: weightSafe(x && x.player) })).filter((x) => x.n && x.p);
+    return (Array.isArray(j.items) ? j.items : []).slice(0, 8).map((x) => ({ n: oneLine(x && x.name, 20), by: x && (x.by === 'player' || x.by === 'partner') ? x.by : '', p: weightSafe(x && x.prompt), me: weightSafe(x && x.player) })).filter((x) => x.n && x.p);
   }
 
   /* ───────── 시작 ───────── */

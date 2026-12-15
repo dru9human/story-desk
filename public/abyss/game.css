@@ -437,3 +437,4 @@ textarea.inner { display: block; line-height: 1.55; font-size: 15px; resize: ver
 .iahead input { flex: 1; min-width: 0; font-weight: 700; }
 .iarow textarea, .iarow input { width: 100%; box-sizing: border-box; font-size: 13.5px; }
 .iahead input { width: auto; }
+.iahead select { flex: none; width: auto; font-size: 12.5px; padding: 4px 6px; }
