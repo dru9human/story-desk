@@ -1,6 +1,7 @@
 /* 소설 책상 서버 (Cloudflare Worker)
    - /api/* 만 여기서 처리하고, 나머지 화면 파일은 public/ 에서 바로 나간다.
    - AI 키는 클라우드플레어 비밀값에만 있고, 브라우저로는 절대 나가지 않는다.
+   - 글 AI: 딥시크·노벨AI·제미나이·그록 중 키가 있는 것만 켜진다. stream을 부탁하면 쓰는 대로 흘려보낸다.
    - 암호 문장(PASSPHRASE)이 맞아야 AI를 부르거나 이야기를 읽고 쓸 수 있다.
    - 이야기와 잠금·호출 횟수 기록은 Durable Object(Store) 하나에 저장한다.
    - 게임 그림: /api/nai/* 는 노벨AI 그림 서버로 그대로 넘기고(키는 여기서만 붙임), /api/img 는 만든 그림을 보관한다. */
@@ -23,8 +24,8 @@ const NAI_BODY_MAX = 14_000_000; // 그림 요청 최대 크기 (참조 그림 �
 const IMG_MAX = 1_800_000; // 저장하는 그림 한 장 최대 크기 (칸 한도 2MB 안)
 const IMG_PER_WORLD = 600; // 세계 하나에 저장할 수 있는 그림 수
 
-const NAME = { novelai: "노벨AI", gemini: "제미나이", grok: "그록" };
-const KEY = { novelai: "NOVELAI_KEY", gemini: "GEMINI_KEY", grok: "XAI_KEY" };
+const NAME = { deepseek: "딥시크", novelai: "노벨AI", gemini: "제미나이", grok: "그록" };
+const KEY = { deepseek: "DEEPSEEK_KEY", novelai: "NOVELAI_KEY", gemini: "GEMINI_KEY", grok: "XAI_KEY" };
 // 키를 붙여 넣을 때 딸려 온 따옴표·띄어쓰기·"Bearer"는 떼고 씀
 const cleanKey = (v) =>
   String(v || "")
@@ -32,9 +33,11 @@ const cleanKey = (v) =>
     .replace(/^["'`]+|["'`]+$/g, "")
     .replace(/^bearer\s+/i, "")
     .trim();
+// 딥시크는 이름을 DEEPSEEK_API_KEY로 넣어도 알아본다
+const keyOf = (env, p) => cleanKey(env[KEY[p]]) || (p === "deepseek" ? cleanKey(env.DEEPSEEK_API_KEY) : "");
 const base = (env, p) =>
   String(
-    { novelai: env.NOVELAI_BASE || "https://text.novelai.net/oa/v1", gemini: env.GEMINI_BASE || "https://generativelanguage.googleapis.com/v1beta", grok: env.XAI_BASE || "https://api.x.ai/v1" }[p],
+    { deepseek: env.DEEPSEEK_BASE || "https://api.deepseek.com", novelai: env.NOVELAI_BASE || "https://text.novelai.net/oa/v1", gemini: env.GEMINI_BASE || "https://generativelanguage.googleapis.com/v1beta", grok: env.XAI_BASE || "https://api.x.ai/v1" }[p],
   ).replace(/\/+$/, "");
 
 const json = (data, status = 200, more = {}) =>
@@ -51,7 +54,7 @@ async function passOk(given, env) {
   const [a, b] = await Promise.all([digest(given), digest(env.PASSPHRASE)]);
   return crypto.subtle.timingSafeEqual(a, b);
 }
-const providers = (env) => Object.keys(KEY).filter((p) => cleanKey(env[KEY[p]]));
+const providers = (env) => Object.keys(KEY).filter((p) => keyOf(env, p));
 
 export default {
   async fetch(req, env) {
@@ -96,10 +99,10 @@ async function api(req, env, url) {
     return fail(401, "암호 문장이 바뀌었거나 틀렸어. 다시 들어와 줘.", { left, relogin: true });
   }
 
-  const ai = path.match(/^\/api\/ai\/(novelai|gemini|grok)\/(chat|models)$/);
+  const ai = path.match(/^\/api\/ai\/(deepseek|novelai|gemini|grok)\/(chat|models)$/);
   if (ai) {
     const [, p, op] = ai;
-    const key = cleanKey(env[KEY[p]]);
+    const key = keyOf(env, p);
     if (!key) return fail(400, `${NAME[p]} 키가 아직 설정되지 않았어. 클라우드플레어 설정에서 ${KEY[p]}를 넣어 줘.`);
     if (op === "models") return passThrough(await models(p, key, env));
     if (method !== "POST") return fail(405, "POST로만 부를 수 있어.");
@@ -246,7 +249,9 @@ async function chat(p, body, key, env) {
   }
   if (typeof body.model !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(body.model)) return fail(400, "모델 이름이 이상해.");
   body.max_tokens = clamp(body.max_tokens, 16, p === "novelai" ? 2048 : 8192, 1024);
-  body.stream = false;
+  // 화면이 원하면 쓰는 대로 흘려보낸다 (아비스처럼 말이 없으면 예전대로 다 쓴 뒤 한 번에)
+  body.stream = body.stream === true;
+  if (p === "deepseek" && !body.thinking) body.thinking = { type: "disabled" }; // 생각하느라 늦지 않게
   return fetch(`${b}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer " + key },
@@ -340,5 +345,10 @@ export class Store extends DurableObject {
     const meta = await this.ctx.storage.get("meta:" + id);
     if (!meta) return;
     await this.ctx.storage.delete(["meta:" + id, ...Array.from({ length: meta.chunks }, (_, i) => `story:${id}:${i}`)]);
+    if ((meta.kind || "story") !== "story") return; // 게임 그림은 복제한 저장이 같이 쓰니까 건드리지 않는다
+    const ik = "imgidx:" + id,
+      idx = (await this.ctx.storage.get(ik)) || [];
+    for (let i = 0; i < idx.length; i += 100) await this.ctx.storage.delete(idx.slice(i, i + 100).map((k) => "img:" + id + ":" + k));
+    if (idx.length) await this.ctx.storage.delete(ik);
   }
 }
