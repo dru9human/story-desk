@@ -99,12 +99,16 @@ async function api(req, env, url) {
     return fail(401, "암호 문장이 바뀌었거나 틀렸어. 다시 들어와 줘.", { left, relogin: true });
   }
 
-  const ai = path.match(/^\/api\/ai\/(deepseek|novelai|gemini|grok)\/(chat|models)$/);
+  const ai = path.match(/^\/api\/ai\/(deepseek|novelai|gemini|grok)\/(chat|models|balance)$/);
   if (ai) {
     const [, p, op] = ai;
     const key = keyOf(env, p);
     if (!key) return fail(400, `${NAME[p]} 키가 아직 설정되지 않았어. 클라우드플레어 설정에서 ${KEY[p]}를 넣어 줘.`);
     if (op === "models") return passThrough(await models(p, key, env));
+    if (op === "balance") {
+      if (p !== "deepseek") return fail(404, "없는 주소야."); // 남은 돈을 알려 주는 건 딥시크뿐
+      return passThrough(await fetch(`${base(env, p)}/user/balance`, { headers: { authorization: "Bearer " + key }, signal: timeout(20000) }));
+    }
     if (method !== "POST") return fail(405, "POST로만 부를 수 있어.");
     const raw = await req.text();
     if (raw.length > BODY_MAX) return fail(413, "AI한테 보내는 글이 너무 길어. 배경이나 등장인물 설명을 줄여 줘.");

@@ -54,6 +54,7 @@ http.createServer(async (req, res) => {
   const who = url.pathname.split("/")[1];
   log.push({ kind: who + url.pathname.slice(who.length + 1), auth: String(req.headers.authorization || ""), body });
   if (/models$/.test(url.pathname)) return send(res, 200, who === "xai" ? { models: [{ id: "grok-4.7" }, { id: "grok-4.5" }] } : who === "ds" ? { data: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }] } : { data: [{ id: "glm-4-6" }, { id: "xialong-v1" }] });
+  if (url.pathname === "/ds/user/balance") return send(res, 200, { is_available: true, balance_infos: [{ currency: "USD", total_balance: "1.98", granted_balance: "0.00", topped_up_balance: "1.98" }] });
   if (url.pathname === "/img/ai/generate-image") {
     if (set.img === "429") return send(res, 429, { message: "Concurrent generation is locked" });
     await new Promise((r) => setTimeout(r, set.slow * 40));
@@ -67,6 +68,7 @@ http.createServer(async (req, res) => {
   if (mode === "401") return send(res, 401, { error: { message: "Authentication Fails" } });
   if (mode === "402") return send(res, 402, { error: { message: "Insufficient Balance" } });
   if (mode === "nostream" && body.stream) return send(res, 400, { message: "stream is not supported" });
+  if (mode === "noeffort" && body.reasoning_effort) return send(res, 400, { error: "Model does not support parameter reasoningEffort" });
   if (/ONE illustration prompt/.test(sys)) return send(res, 200, { choices: [{ message: { content: mode === "badjson" ? "그건 어려워." : JSON.stringify(PLAN) }, finish_reason: "stop" }] });
   let text = /첫 설정을 짜 주는/.test(sys) ? FILL : /소설 편집자/.test(sys) ? "- 서진이 상자를 받았다.\n- 마루와 새벽 전에 배달하기로 했다." : scene({ ds: "딥시크", nai: "노벨", xai: "그록" }[who], ++turn) + (/길게길게/.test(user) ? ("\n\n" + scene("덧붙인", turn)).repeat(6) : "");
   if (mode === "len") text = "첫 줄이다.\n\"둘째 줄.\"\n셋째 줄은 길이가 차서 말을 하다가 여기서 끊";

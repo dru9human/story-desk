@@ -105,8 +105,11 @@ def run_start(br):
     d.shot("2-filled-pc")
     # 직접 고친 칸은 다시 눌러도 그대로
     p.fill("#sChars", "내가 적은 사람: 30세.")
+    mock("xai=noeffort")
     p.click("#bFill"); d.wait("window.__sd.busy"); d.idle()
+    ok("그록이 생각 길이 설정을 못 받으면 빼고 다시 부탁한다", ["reasoning_effort" in c["body"] for c in chats("xai")] == [True, False])
     ok("직접 적은 칸은 ✨가 안 바꾼다", p.input_value("#sChars") == "내가 적은 사람: 30세." and "이미 정해 둔 것" in chats("xai")[-1]["body"]["messages"][1]["content"])
+    mock("xai=ok")
     p.click("#bStart")
     d.wait("document.querySelector('#newPart') && document.querySelector('#newPart').innerText.length > 12")
     mid = p.inner_text("#newPart")
@@ -324,7 +327,10 @@ def run_trouble(br):
     # 노벨AI로 바꾸기 + 쓰는 대로 못 보내면 예전처럼
     mock("ds=ok&nai=nostream")
     p.click("#status")
+    d.wait("document.querySelector('#dsMoney').textContent.includes('$1.98')")
+    ok("딥시크에 남은 돈이 보인다", p.is_visible("#dsMoney"))
     p.select_option("#fProv", "novelai")
+    ok("다른 AI면 남은 돈을 감춘다", not p.is_visible("#dsMoney"))
     d.say("노벨로 간다")
     b = [c["body"]["stream"] for c in chats("nai")]
     ok("노벨AI가 쓰는 대로를 못 받으면 한 번에 받는다", b == [True, False] and "노벨 " in d.s("S => S.story"), b)

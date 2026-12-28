@@ -96,6 +96,7 @@
   let drawing = null; // 그리는 중인 장면 {id, at, t0, ctrl}
   let tokenTable = null;
   const noStream = new Set(); // 쓰는 대로 보내 주지 못하는 AI (이번 접속 동안)
+  const noEffort = new Set(); // 생각 길이를 못 줄이는 그록 모델
   const models = K.loadJSON('sd_models', {}); // 자동으로 고른 모델 {gemini, grok}
   const modelLists = {};
 
@@ -695,7 +696,7 @@
   }
 
   /* ───────── AI 부르기 ─────────
-     opt: tok(길이), temp, p(이 AI로), signal, onText(쓰는 대로 받을 곳), json(JSON만) */
+     opt: tok(길이), temp, p(이 AI로), signal, onText(쓰는 대로 받을 곳), json(JSON만), effort(그록이 생각하는 길이) */
   async function aiChat(system, user, opt) {
     const p = opt.p || provOf();
     if (!p) throw new Error('AI 키가 없어. 클라우드플레어 설정에서 DEEPSEEK_KEY나 NOVELAI_KEY를 넣어 줘.');
@@ -772,13 +773,15 @@
     // 딥시크·그록 (둘 다 OpenAI 모양)
     const ds = p === 'deepseek';
     let model = own || await pickModel(p);
+    const want = { effort: !ds && !noEffort.has(model) && opt.effort || '', json: !!opt.json };
     const body = (m) => Object.assign({
       model: m, messages, stream,
       max_tokens: ds ? Math.max(opt.tok * 2, 2000) : Math.max(opt.tok * 3, 4000),
       temperature: ds && opt.temp == null ? K.clamp(temp + 0.15, 0, 2) : temp, // 딥시크는 1.0이 보통
-    }, ds ? { thinking: { type: 'disabled' } } : {}, opt.json ? { response_format: { type: 'json_object' } } : {});
+    }, ds ? { thinking: { type: 'disabled' } } : {}, want.effort ? { reasoning_effort: want.effort } : {}, want.json ? { response_format: { type: 'json_object' } } : {});
     let res = await post(body(model));
-    if ([400, 422].includes(res.status) && up(res) && opt.json) { opt = Object.assign({}, opt, { json: false }); res = await post(body(model)); }
+    // 모델이 못 받는 설정이면 하나씩 빼고 다시
+    for (const k of ['effort', 'json']) if ([400, 422].includes(res.status) && up(res) && want[k]) { if (k === 'effort') noEffort.add(model); want[k] = ''; res = await post(body(model)); }
     if ([400, 404].includes(res.status) && up(res) && !own) { model = await pickModel(p, true); res = await post(body(model)); }
     if (!res.ok) throw await errorOf(res, p);
     const r = await readChat(res, show), text = clean(r.content), who = NAME[p] + (ds ? '가' : '이');
@@ -1022,7 +1025,7 @@
     // 그록이 설정을 잘 짜 줘서 먼저 부르고, 안 되면 이 이야기의 AI로
     for (const p of [...new Set([provs.includes('grok') ? 'grok' : provOf(), provOf()])]) {
       try {
-        const r = await aiChat(FILL_SYS, user, { p, tok: 2048, temp: 0.9, onText: (t) => put(readFill(t)) });
+        const r = await aiChat(FILL_SYS, user, { p, tok: 2048, temp: 0.9, effort: 'low', onText: (t) => put(readFill(t)) });
         const o = readFill(r.text);
         if (!o.setting && !o.chars && !o.start) throw new Error('AI 대답이 세 칸 모양이 아니야. 다시 눌러 줘.');
         put(o);
@@ -1201,7 +1204,7 @@
     let err = null;
     for (const p of [...new Set(['deepseek', 'grok', provOf(), 'novelai', 'gemini'])].filter((x) => provs.includes(x))) {
       try {
-        const plan = readJson((await aiChat(PIC_SYS, user, { p, tok: 1500, temp: 0.4, json: true, signal })).raw);
+        const plan = readJson((await aiChat(PIC_SYS, user, { p, tok: 1500, temp: 0.4, json: true, effort: 'low', signal })).raw);
         plan.people = (Array.isArray(plan.people) ? plan.people : []).filter((c) => c && typeof c === 'object');
         for (const c of plan.people) {
           const name = String(c.name || '').trim();
@@ -1320,6 +1323,19 @@
     Object.assign(def, { len: S.ai.len, temp: S.ai.temp }, picked ? { provider: S.ai.provider, seen: provs.slice() } : {});
     K.saveJSON('sd_ai_default', def);
   }
+  // 딥시크에 남은 돈 (AI 칸을 펼칠 때마다)
+  async function showMoney() {
+    const el = $('#dsMoney');
+    el.hidden = true;
+    if (!S || !$('#dAi').open || provOf() !== 'deepseek') return;
+    try {
+      const res = await call('/api/ai/deepseek/balance');
+      const b = res.ok && ((await res.json()).balance_infos || [])[0];
+      if (!b || provOf() !== 'deepseek') return;
+      el.textContent = '💰 딥시크에 남은 돈: ' + (b.currency === 'CNY' ? '¥' : '$') + (+b.total_balance).toFixed(2);
+      el.hidden = false;
+    } catch (e) { }
+  }
   function openAi() {
     if (innerWidth <= 860 || document.body.classList.contains('starting')) openSide();
     $('#dMore').open = true; $('#dAi').open = true;
@@ -1352,7 +1368,7 @@
     field('#fNotes', 'notes', () => status());
     field('#fSummary', 'summary', () => { sumInfo(); status(); });
     field('#fLook', 'look');
-    $('#fProv').addEventListener('change', (e) => { S.ai.provider = e.target.value; S.ai.model = ''; $('#fModel').value = ''; touch(); saveAiDefault(true); fillModels(); status(); if (!busy && !live && !editing) renderStory(); });
+    $('#fProv').addEventListener('change', (e) => { S.ai.provider = e.target.value; S.ai.model = ''; $('#fModel').value = ''; touch(); saveAiDefault(true); fillModels(); status(); showMoney(); if (!busy && !live && !editing) renderStory(); });
     $('#fModel').addEventListener('change', (e) => { S.ai.model = e.target.value.trim(); touch(); status(); });
     $('#fModel').addEventListener('focus', () => { const p = provOf(); if (p && !modelLists[p]) listModels(p).catch(() => { }); });
     $$('#fLen button').forEach((b) => b.addEventListener('click', () => { S.ai.len = b.dataset.v; $$('#fLen button').forEach((x) => x.classList.toggle('on', x === b)); touch(); saveAiDefault(); }));
@@ -1375,6 +1391,7 @@
     $('#sIdea').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (!busy) fill(); } });
     $('#bDraw').addEventListener('click', () => draw());
     $('#status').addEventListener('click', openAi);
+    $('#dAi').addEventListener('toggle', showMoney);
     // 본문: 누르면 바로 고치기, 다른 곳을 누르면 저장
     const view = $('#storyView');
     view.addEventListener('focus', startEdit);
