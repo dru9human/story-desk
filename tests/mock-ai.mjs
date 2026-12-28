@@ -68,7 +68,8 @@ http.createServer(async (req, res) => {
   if (mode === "402") return send(res, 402, { error: { message: "Insufficient Balance" } });
   if (mode === "nostream" && body.stream) return send(res, 400, { message: "stream is not supported" });
   if (/ONE illustration prompt/.test(sys)) return send(res, 200, { choices: [{ message: { content: mode === "badjson" ? "그건 어려워." : JSON.stringify(PLAN) }, finish_reason: "stop" }] });
-  const text = /첫 설정을 짜 주는/.test(sys) ? FILL : /소설 편집자/.test(sys) ? "- 서진이 상자를 받았다.\n- 마루와 새벽 전에 배달하기로 했다." : scene({ ds: "딥시크", nai: "노벨", xai: "그록" }[who], ++turn) + (/길게길게/.test(user) ? ("\n\n" + scene("덧붙인", turn)).repeat(6) : "");
+  let text = /첫 설정을 짜 주는/.test(sys) ? FILL : /소설 편집자/.test(sys) ? "- 서진이 상자를 받았다.\n- 마루와 새벽 전에 배달하기로 했다." : scene({ ds: "딥시크", nai: "노벨", xai: "그록" }[who], ++turn) + (/길게길게/.test(user) ? ("\n\n" + scene("덧붙인", turn)).repeat(6) : "");
+  if (mode === "len") text = "첫 줄이다.\n\"둘째 줄.\"\n셋째 줄은 길이가 차서 말을 하다가 여기서 끊";
   if (body.stream) return sse(req, res, (who === "nai" ? "<think>\n</think>\n" : "") + text, { cutAt: mode === "cut" ? 12 : 0, finish: mode === "len" ? "length" : "stop" });
   send(res, 200, { choices: [{ message: { content: text }, finish_reason: "stop" }] });
 }).listen(PORT, "127.0.0.1", () => console.log("mock AI on " + PORT));

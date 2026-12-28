@@ -685,6 +685,15 @@
     return t;
   }
 
+  // 소설 글: 줄마다 한 문단으로 (AI마다 빈 줄을 넣기도 하고 안 넣기도 해서)
+  const flow = (t) => t.replace(/[ \t]*\n\s*/g, '\n\n');
+  // 길이가 차서 문장 가운데서 끊겼으면 마지막 문장 끝까지만 남긴다
+  function tidyEnd(t) {
+    let end = 0;
+    for (const m of t.matchAll(/[.!?…]["'”’」』)]*(?=\s|$)/g)) end = m.index + m[0].length;
+    return end && (t.length - end < 200 || end > t.length * 0.5) ? t.slice(0, end) : t;
+  }
+
   /* ───────── AI 부르기 ─────────
      opt: tok(길이), temp, p(이 AI로), signal, onText(쓰는 대로 받을 곳), json(JSON만) */
   async function aiChat(system, user, opt) {
@@ -699,7 +708,7 @@
     const stream = !!opt.onText && !noStream.has(p) && p !== 'gemini';
     const show = stream ? (r) => {
       let t = r.content;
-      if (!t && r.tokenIds.length) { if (tokenTable) t = glmDecode(r.tokenIds, tokenTable); else loadTokens().catch(() => { }); }
+      if (!t && r.tokenIds.length > 12) { if (tokenTable) t = glmDecode(r.tokenIds, tokenTable); else loadTokens().catch(() => { }); }
       opt.onText(clean(t));
     } : null;
 
@@ -922,7 +931,8 @@
           await ensureMemory(turn);
           busyLabel(label);
           const pr = buildPrompt();
-          r = await aiChat(pr.system, pr.user, { tok: pr.tok, onText: (t) => pushLive(t) });
+          r = await aiChat(pr.system, pr.user, { tok: pr.tok, onText: (t) => pushLive(flow(t)) });
+          r.text = flow(r.cut && !r.stopped ? tidyEnd(r.text) : r.text);
           break;
         } catch (e) {
           if (e.code !== 'ctx' || attempt >= 3 || BUDGET.novelai <= 3000) throw e.code === 'ctx' ? new Error('노벨AI 기억 공간이 너무 작아. 배경·등장인물 설명을 줄여 줘.') : e;
@@ -937,7 +947,7 @@
       writing = false;
       touch();
       setBusy(false);
-      status(r.stopped === 'user' ? '멈췄어, 엔터로 이어 쓰기' : r.stopped ? '연결이 끊겨서 여기까지만 받았어, 엔터로 이어 쓰기' : r.cut ? '분량이 차서 중간에 끊겼어, 엔터로 이어 쓰기' : '');
+      status(r.stopped === 'user' ? '멈췄어, 엔터로 이어 쓰기' : r.stopped ? '연결이 끊겨서 여기까지만 받았어, 엔터로 이어 쓰기' : '');
       pushLive(r.text, true);
     } catch (e) {
       // 한 글자도 못 받았으면 원래대로
