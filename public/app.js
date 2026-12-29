@@ -1482,9 +1482,9 @@
       const c = Cast.find(T.cast, q && q.name);
       if (out.length >= 2 || !c || !c.ref || c.ref.on === false || out.some((r) => r.id === c.id)) continue;
       const u = await picUrl(T.id, c.ref.k).catch(() => null);
-      if (u) out.push({ id: c.id, b64: await Draw.refB64(u, T.id + '/' + c.ref.k), type: many || T.look.trim() ? 'character' : 'character&style' });
+      if (u) out.push({ id: c.id, b64: await Draw.refB64(u, T.id + '/' + c.ref.k), type: 'character' });
     }
-    for (const r of out) r.strength = !many ? 1 : out.length > 1 ? 0.6 : 0.45;
+    for (const r of out) r.strength = !many ? 0.8 : out.length > 1 ? 0.6 : 0.45;
     return out;
   }
   // old: 다시 그릴 그림, ask: 이렇게 고쳐 줘 (비우면 같은 프롬프트로 새로 뽑기)
