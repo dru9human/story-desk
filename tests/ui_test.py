@@ -101,15 +101,16 @@ def run_start(br):
     ok("세 칸이 다 찼다", "항구 도시" in p.input_value("#sSetting") and "잊힌다" in p.input_value("#sSetting") and "마루: 41세" in p.input_value("#sChars") and p.input_value("#sStart").startswith("마지막 상자"))
     ok("다른 칸 글이 섞이지 않는다", "[" not in p.input_value("#sSetting") + p.input_value("#sChars") + p.input_value("#sStart"))
     ok("제목도 붙는다", d.s("S => S.title") == "유령 택배", d.s("S => S.title"))
-    ok("✨는 그록이 쓴다", len(chats("xai")) == 1 and "유령에게 온" in chats("xai")[0]["body"]["messages"][1]["content"])
+    ok("✨는 딥시크가 쓴다", len(chats("ds")) == 1 and not chats("xai") and "유령에게 온" in chats("ds")[0]["body"]["messages"][1]["content"])
     d.shot("2-filled-pc")
     # 직접 고친 칸은 다시 눌러도 그대로
     p.fill("#sChars", "내가 적은 사람: 30세.")
-    mock("xai=noeffort")
+    mock("ds=402&xai=noeffort")
     p.click("#bFill"); d.wait("window.__sd.busy"); d.idle()
+    ok("딥시크가 안 되면 그록이 대신 채운다", len(chats("ds")) == 1 and len(chats("xai")) == 2)
     ok("그록이 생각 길이 설정을 못 받으면 빼고 다시 부탁한다", ["reasoning_effort" in c["body"] for c in chats("xai")] == [True, False])
     ok("직접 적은 칸은 ✨가 안 바꾼다", p.input_value("#sChars") == "내가 적은 사람: 30세." and "이미 정해 둔 것" in chats("xai")[-1]["body"]["messages"][1]["content"])
-    mock("xai=ok")
+    mock("ds=ok&xai=ok")
     p.click("#bStart")
     d.wait("document.querySelector('#newPart') && document.querySelector('#newPart').innerText.length > 12")
     mid = p.inner_text("#newPart")
@@ -118,7 +119,7 @@ def run_start(br):
     d.shot("3-live-pc")
     d.idle()
     b = chats("ds")[0]["body"]
-    ok("딥시크에 제대로 부탁한다", b["model"] == "deepseek-flash" and b["stream"] is True and b["thinking"] == {"type": "disabled"} and abs(b["temperature"] - 1.0) < 1e-6, b["temperature"])
+    ok("딥시크에 제대로 부탁한다", b["model"] == "deepseek-flash" and b["stream"] is True and b["thinking"] == {"type": "disabled"} and abs(b["temperature"] - 0.75) < 1e-6, b["temperature"])
     u = b["messages"][1]["content"]
     ok("배경·등장인물·첫 시작이 들어간다", "[소설 배경]\n비 오는 항구" in u and "내가 적은 사람" in u and "[지금까지 내용]\n마지막 상자" in u and "바로 이어서" in u)
     ok("옆 칸이 나오고 세 칸은 사라진다", p.is_visible("#side") and p.is_visible("#fSetting") and not p.is_visible("#start") and p.is_visible("#composer"))

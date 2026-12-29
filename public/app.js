@@ -20,7 +20,7 @@
   const SUM_CHUNK = { deepseek: 50000, novelai: 7000, gemini: 60000, grok: 40000 }; // 한 번에 줄거리로 접는 최대 분량
   const ctxError = () => Object.assign(new Error('노벨AI 기억 공간이 넘쳤어.'), { code: 'ctx' });
   const LEN = { short: { chars: 350, tok: 900 }, mid: { chars: 700, tok: 1600 }, long: { chars: 1200, tok: 2048 } };
-  const TEMP_DEF = 0.85;
+  const TEMP_DEF = 0.75; // 딥시크로 재 보니 0.7~0.8에서 말이 제일 자연스럽다 (1.0이면 어색한 낱말이 섞임)
   const TURNS_MAX = 40;
   const OVERHEAD = 1800; // 규칙·머리말 몫
 
@@ -36,8 +36,11 @@
     '- 사용자가 다음 행동을 고를 수 있는 순간에서 끊어. 교훈이나 요약, 질문으로 끝내지 마.',
     '문장:',
     "- 한국 작가가 쓴 소설처럼 자연스럽게 써. 번역투와 딱딱한 설명을 피하고, '그는', '그녀는', '~것이었다'를 되풀이하지 마.",
-    "- 감정은 '설렜다'처럼 설명하지 말고 행동·표정·대사로 드러내. 뻔한 비유 대신 눈에 보이는 구체적인 것을 써.",
-    '- 대사는 사람이 입으로 하는 말처럼, 인물마다 말투가 다르게. 대사는 큰따옴표로 감싸고 줄을 바꿔.',
+    '- 시각이나 날씨 설명으로 시작하지 말고, 대사나 움직임, 이상한 점으로 바로 들어가. 매번 다르게 시작해.',
+    '- 누가 무엇을 하는지 한 번에 그려지게 써. 뜻이 흐린 비유나 앞뒤가 안 맞는 행동은 빼.',
+    "- 감정은 '설렜다'처럼 설명하지 말고 행동·표정·대사로 드러내. 냄새·소리·온도 같은 감각을 장면마다 하나쯤 넣어.",
+    '- 대사와 서술을 반반쯤 섞어. 대사는 사람이 입으로 하는 말처럼 쓰고, 큰따옴표로 감싸고 줄을 바꿔.',
+    '- 인물마다 말투가 다르게. 등장인물 설명에 적힌 대사 예시는 그대로 베끼지 말고, 그 말투로 새 대사를 지어.',
     '- 한글로 써. 한자나 다른 나라 글자를 섞지 마.',
     "- 제목, 해설, 인사말, 선택지 목록, '▶' 줄 없이 본문만 써.",
   ].join('\n');
@@ -777,7 +780,7 @@
     const body = (m) => Object.assign({
       model: m, messages, stream,
       max_tokens: ds ? Math.max(opt.tok * 2, 2000) : Math.max(opt.tok * 3, 4000),
-      temperature: ds && opt.temp == null ? K.clamp(temp + 0.15, 0, 2) : temp, // 딥시크는 1.0이 보통
+      temperature: temp, // 딥시크는 생각하기를 켜면 온도를 무시해서, 생각하지 않고 쓰게 한다
     }, ds ? { thinking: { type: 'disabled' } } : {}, want.effort ? { reasoning_effort: want.effort } : {}, want.json ? { response_format: { type: 'json_object' } } : {});
     let res = await post(body(model));
     // 모델이 못 받는 설정이면 하나씩 빼고 다시
@@ -1022,10 +1025,10 @@
     setBusy(true, '✨ 채우는 중…');
     const before = { setting: S.setting, chars: S.chars, start: S.start };
     let ok = false, err = null;
-    // 그록이 설정을 잘 짜 줘서 먼저 부르고, 안 되면 이 이야기의 AI로
-    for (const p of [...new Set([provs.includes('grok') ? 'grok' : provOf(), provOf()])]) {
+    // 딥시크가 제일 빠르고 설정도 잘 짠다. 안 되면 그록, 그다음 이 이야기의 AI
+    for (const p of [...new Set(['deepseek', 'grok', provOf()])].filter((x) => provs.includes(x))) {
       try {
-        const r = await aiChat(FILL_SYS, user, { p, tok: 2048, temp: 0.9, effort: 'low', onText: (t) => put(readFill(t)) });
+        const r = await aiChat(FILL_SYS, user, { p, tok: 2048, temp: 0.8, effort: 'low', onText: (t) => put(readFill(t)) });
         const o = readFill(r.text);
         if (!o.setting && !o.chars && !o.start) throw new Error('AI 대답이 세 칸 모양이 아니야. 다시 눌러 줘.');
         put(o);

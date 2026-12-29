@@ -20,7 +20,7 @@ AI 키는 서버(클라우드플레어)에만 있어서, 사이트를 여는 기
 | `PASSPHRASE` | 사이트에 들어갈 때 칠 암호 문장 (단어 4개 이상 추천) | 꼭 |
 | `DEEPSEEK_KEY` | 딥시크 API 키 (platform.deepseek.com → API Keys). 소설을 쓰는 AI. 먼저 Top Up에서 조금 충전해요 | 추천 |
 | `NOVELAI_KEY` | 노벨AI 영구 API 토큰 (노벨AI → 설정 → Account → Get Persistent API Token). 장면 그리기·아비스에 써요. 소설도 쓸 수 있어요 | 추천 |
-| `XAI_KEY` | 그록(xAI) API 키. ✨ 세 칸 채우기를 맡아요 (없으면 소설 쓰는 AI가 대신) | 선택 |
+| `XAI_KEY` | 그록(xAI) API 키. 딥시크가 안 될 때 ✨ 채우기와 그림 태그를 대신 맡아요. 소설도 쓸 수 있어요 | 선택 |
 | `GEMINI_KEY` | 제미나이 API 키 | 선택 |
 
 딥시크 키가 있으면 새 이야기는 딥시크로 시작해요. 예전 이야기는 처음 한 번 물어보고 바꿔요.
