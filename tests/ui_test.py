@@ -353,7 +353,8 @@ def run_cast(br):
     p.click(".sheetbox [data-a=x]")
     p.click("#bDraw"); d.wait("window.__sd.S.pics.length === 2 && !window.__sd.drawing")
     pr = images()[-1]["parameters"]
-    ok("시트가 있으면 보고 그린다", len(pr["director_reference_images"]) == 1 and len(pr["director_reference_images"][0]) > 1000 and pr["director_reference_descriptions"][0]["caption"]["base_caption"] == "character&style")
+    ok("시트가 있으면 보고 그린다", len(pr["director_reference_images"]) == 1 and len(pr["director_reference_images"][0]) > 1000 and pr["director_reference_descriptions"][0]["caption"]["base_caption"] == "character")
+    ok("둘이 나오면 시트를 약하게 쓰고, 서로의 특징을 빼기에 적는다", pr["director_reference_strength_values"] == [0.45] and "silver hair" in pr["characterPrompts"][0]["uc"] and "black hair" in pr["characterPrompts"][1]["uc"] and "adult" not in pr["characterPrompts"][0]["uc"].split(", "), pr["characterPrompts"])
     p.click(".ccard:nth-child(2) .sheet"); p.uncheck("#shOn"); p.click(".sheetbox [data-a=x]")
     p.click("#bDraw"); d.wait("window.__sd.S.pics.length === 3 && !window.__sd.drawing")
     ok("끄면 시트 없이 그린다", "director_reference_images" not in images()[-1]["parameters"])
@@ -365,6 +366,14 @@ def run_cast(br):
     ok("AI로 시트를 그린다", "character sheet" in b["input"] and "multiple views" not in b["parameters"]["negative_prompt"] and all(x in b["parameters"]["negative_prompt"] for x in ["nsfw", "nude", "child", "loli", "shota"]) and "black hair" in b["parameters"]["characterPrompts"][0]["prompt"])
     p.click(".sheetbox [data-a=x]")
     ok("시트를 그리면 메인 프롬프트도 채워진다", "black hair" in p.input_value(".ccard:nth-child(3) .cprompt"))
+    # 두 사람 다 시트가 있으면 둘 다 (첫째 카드에도 올리고 둘째는 다시 켠다)
+    p.click(".ccard:nth-child(1) .sheet"); p.set_input_files("#shFile", {"name": "seojin.png", "mimeType": "image/png", "buffer": png(900, 600, (40, 90, 200))}); p.wait_for_selector(".sheetbox img[src^=blob]"); p.click(".sheetbox [data-a=x]")
+    p.click(".ccard:nth-child(2) .sheet"); p.check("#shOn"); p.click(".sheetbox [data-a=x]")
+    k = d.s("S => S.pics[0].k")
+    p.click("figure[data-k] >> nth=0"); p.click("#modal [data-a=re]"); d.wait("k => window.__sd.S.pics[0].k !== k && !window.__sd.drawing", k)
+    pr = images()[-1]["parameters"]
+    ok("두 사람 다 시트가 있으면 두 장을 같이 쓴다", len(pr["director_reference_images"]) == 2 and pr["director_reference_images"][0] != pr["director_reference_images"][1] and pr["director_reference_strength_values"] == [0.6, 0.6])
+    p.click(".ccard:nth-child(2) .sheet"); p.uncheck("#shOn"); p.click(".sheetbox [data-a=x]")
     d.shot("17-cards-side-pc")
     # 설명을 고치면 AI가 채운 프롬프트는 다음에 새로 만든다
     p.fill(".ccard:nth-child(1) .cdesc", "28세, 이제 머리가 짧다.")

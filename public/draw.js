@@ -1,7 +1,8 @@
 /* 소설 책상 — 장면 그리기 (노벨AI V4.5)
    글 AI가 마지막 장면을 영어 태그로 바꿔 주면(app.js), 여기서 노벨AI에 그려 달라고 하고 가벼운 그림으로 줄인다.
-   요청 형식은 아비스(abyss/world.js)와 같다. 오푸스 구독이면 이 크기는 무료이고, 레퍼런스 시트를 같이 보내면 한 장에 5 Anlas.
-   시트는 한 그림에 한 장만 보낸다: 여러 장이면 노벨AI가 얼굴을 섞는다. */
+   요청 형식은 아비스(abyss/world.js)와 같다. 오푸스 구독이면 이 크기는 무료이고, 레퍼런스 시트를 같이 보내면 시트 한 장에 5 Anlas.
+   시트는 한 그림에 두 장까지. 여럿이 나오면 특징이 옆 사람에게 옮겨붙어서, 세기를 낮추고 서로의 특징을 '빼기'에 적는다
+   (진짜로 그려 보고 정함: 한 명 1, 두 명 다 시트가 있으면 0.6씩, 둘 중 한 명만 있으면 0.45). */
 (function (root) {
   'use strict';
   const MODEL = 'nai-diffusion-4-5-full', SCALE = 5;
@@ -28,7 +29,9 @@
     const people = (Array.isArray(plan.people) ? plan.people : []).filter((p) => p && (p.look || p.now)).slice(0, 4);
     const xs = people.map((p) => Number(p.x));
     const spread = xs.every((x) => x > 0 && x < 1) && new Set(xs.map((x) => x.toFixed(1))).size === xs.length;
-    const chars = people.map((p, i) => ({ caption: person(p), x: spread ? Math.min(0.9, Math.max(0.1, xs[i])) : (i + 1) / (people.length + 1) }));
+    const looks = people.map((p) => tags(p.look).split(', ').filter((t) => t && !/^(1?(girl|boy|other)|adult|anthro|furry)$/i.test(t)));
+    const uc = (i) => [...new Set(looks.filter((_, k) => k !== i).flat())].filter((t) => !looks[i].includes(t)).slice(0, 12).join(', '); // 다른 사람만의 특징은 빼기로
+    const chars = people.map((p, i) => ({ caption: person(p), uc: uc(i), x: spread ? Math.min(0.9, Math.max(0.1, xs[i])) : (i + 1) / (people.length + 1) }));
     const [w, h] = plan.landscape === false ? PORTRAIT : LAND;
     return { base: join(plan.furry ? 'fur dataset' : '', tags(plan.scene) || 'scenery', tags(style)), neg: tags(plan.avoid), chars, w, h };
   }
@@ -43,8 +46,8 @@
   let variant = 'modern'; // 새 형식이 거절되면 예전 형식으로
   function body(o) {
     const modern = variant !== 'compat', base = join(o.base, GOOD), negative = o.sheet ? join(BAD.replace('multiple views, ', ''), NEVER, 'text, watermark, signature') : join(BAD, NEVER, ONE_PICTURE, o.neg);
-    const cs = o.chars.map((c) => ({ caption: c.caption, uc: '', center: { x: o.chars.length > 1 ? c.x : 0.5, y: 0.5 } }));
-    const coords = cs.length > 1;
+    const cs = o.chars.map((c) => ({ caption: c.caption, uc: c.uc || '', center: { x: o.chars.length > 1 ? c.x : 0.5, y: 0.5 } }));
+    const coords = cs.length > 1, refs = o.refs || [];
     const parameters = {
       params_version: modern ? 4 : 3, width: o.w, height: o.h, scale: SCALE, sampler: 'k_euler_ancestral', steps: 28,
       seed: crypto.getRandomValues(new Uint32Array(1))[0] >>> 0, n_samples: 1,
@@ -56,10 +59,10 @@
       v4_prompt: { caption: { base_caption: base, char_captions: cs.map((x) => ({ char_caption: x.caption, centers: [x.center] })) }, use_coords: coords, use_order: true },
       v4_negative_prompt: { caption: { base_caption: negative, char_captions: cs.map((x) => ({ char_caption: x.uc, centers: [x.center] })) }, legacy_uc: false },
       negative_prompt: negative,
-      ...(o.ref ? {
-        director_reference_images: [o.ref.b64],
-        director_reference_descriptions: [{ caption: { base_caption: o.ref.type, char_captions: [] }, legacy_uc: false }],
-        director_reference_information_extracted: [1], director_reference_strength_values: [1], director_reference_secondary_strength_values: [0],
+      ...(refs.length ? {
+        director_reference_images: refs.map((r) => r.b64),
+        director_reference_descriptions: refs.map((r) => ({ caption: { base_caption: r.type, char_captions: [] }, legacy_uc: false })),
+        director_reference_information_extracted: refs.map(() => 1), director_reference_strength_values: refs.map((r) => r.strength), director_reference_secondary_strength_values: refs.map(() => 0),
       } : {}),
     };
     return { input: base, model: MODEL, action: 'generate', parameters, ...(modern ? { use_new_shared_trial: true } : {}) };
@@ -129,9 +132,9 @@
     return { blob: b, w: c.width, h: c.height };
   }
   /* 시트를 노벨AI V4.5가 받는 크기로 맞춰서 (남는 곳은 검게, 노벨AI 화면과 같게) base64로 */
-  let last = { key: '', b64: '' };
+  const ready = new Map(); // 방금 쓴 시트 몇 장은 다시 안 만든다
   async function refB64(src, key) {
-    if (key && last.key === key) return last.b64;
+    if (ready.has(key)) return ready.get(key);
     const im = new Image();
     im.src = src;
     await im.decode();
@@ -141,7 +144,7 @@
     g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
     g.drawImage(im, (c.width - w) / 2, (c.height - h) / 2, w, h);
     const b64 = c.toDataURL('image/png').split(',')[1];
-    last = { key: key || '', b64 };
+    if (key) { ready.set(key, b64); if (ready.size > 3) ready.delete(ready.keys().next().value); }
     return b64;
   }
 

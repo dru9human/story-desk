@@ -5,6 +5,11 @@
 (function () {
   'use strict';
   const K = window.K, Boss = window.Boss, Draw = window.Draw, Style = window.Style, Cast = window.Cast;
+  if (!K || !Boss || !Draw || !Style || !Cast) { // 막 새 버전이 올라가는 중이라 파일 하나가 아직 없을 때: 조금 뒤 다시 연다
+    document.getElementById('lockMsg').textContent = '새 버전을 받는 중이야. 잠깐만…';
+    setTimeout(() => location.reload(), 3000);
+    return;
+  }
   const $ = K.$, $$ = K.$$, esc = K.esc;
 
   /* ───────── 설정값 ───────── */
@@ -525,7 +530,7 @@
     const mine = sheeting && sheeting.id === c.id;
     box.innerHTML = '<h2>🖼️ ' + esc(c.name || '이 인물') + ' 레퍼런스 시트</h2>' +
       (mine ? '<div class="nosheet">🎨 그리는 중… <small>20초쯤 걸려</small></div>' : c.ref ? '<img alt="' + esc(c.name) + ' 시트">' : '<div class="nosheet">아직 시트가 없어<small>이 인물이 어떻게 생겼는지 보여 주는 그림이야. 장면을 그릴 때 이걸 보고 똑같이 그려.</small></div>') +
-      (c.ref ? '<label class="chk"><input type="checkbox" id="shOn"' + (c.ref.on !== false ? ' checked' : '') + '> 장면 그릴 때 이 시트 보고 그리기 <small>그림 한 장에 5 Anlas (끄면 무료)</small></label>' : '') +
+      (c.ref ? '<label class="chk"><input type="checkbox" id="shOn"' + (c.ref.on !== false ? ' checked' : '') + '> 장면 그릴 때 이 시트 보고 그리기 <small>한 번 그릴 때 5 Anlas (끄면 무료)</small></label>' : '') +
       '<div class="mbtns"><button class="btn main" data-a="up">📁 내 그림 올리기</button>' + (canDraw() ? '<button class="btn" data-a="draw">' + (mine ? '■ 그만 그리기' : c.ref ? '🎨 AI로 다시 그리기' : '🎨 AI로 그리기') + '</button>' : '') + (c.ref && !mine ? '<button class="btn ghost" data-a="del">🗑 빼기</button>' : '') + '<button class="btn ghost" data-a="x">닫기</button></div>' +
       '<input type="file" id="shFile" accept="image/*" hidden>';
     const on = (a, f) => { const b = box.querySelector('[data-a=' + a + ']'); if (b) b.onclick = f; };
@@ -1470,15 +1475,17 @@
     }
     return plan;
   }
-  // 장면에 나오는 사람 가운데 시트가 있는 첫 번째 사람의 시트
-  async function sheetFor(T, plan) {
+  // 장면에 나오는 사람들의 시트 (두 장까지)
+  async function sheetsFor(T, plan) {
+    const out = [], many = (plan.people || []).length > 1;
     for (const q of plan.people || []) {
       const c = Cast.find(T.cast, q && q.name);
-      if (!c || !c.ref || c.ref.on === false) continue;
+      if (out.length >= 2 || !c || !c.ref || c.ref.on === false || out.some((r) => r.id === c.id)) continue;
       const u = await picUrl(T.id, c.ref.k).catch(() => null);
-      if (u) return { b64: await Draw.refB64(u, T.id + '/' + c.ref.k), type: T.look.trim() ? 'character' : 'character&style' };
+      if (u) out.push({ id: c.id, b64: await Draw.refB64(u, T.id + '/' + c.ref.k), type: many || T.look.trim() ? 'character' : 'character&style' });
     }
-    return null;
+    for (const r of out) r.strength = !many ? 1 : out.length > 1 ? 0.6 : 0.45;
+    return out;
   }
   // old: 다시 그릴 그림, ask: 이렇게 고쳐 줘 (비우면 같은 프롬프트로 새로 뽑기)
   async function draw(old, ask) {
@@ -1495,7 +1502,7 @@
       const plan = old && !ask ? structuredClone(old.plan) : await planPic(T, d.at, old ? { plan: old.plan, ask } : null, d.ctrl.signal);
       if (old && !ask) for (const q of plan.people || []) { const c = Cast.find(T.cast, q.name); if (c && fresh(c)) q.look = c.prompt.trim(); } // 그사이 고친 메인 프롬프트로
       const o = Draw.compose(plan, T.look);
-      o.ref = await sheetFor(T, plan);
+      o.refs = await sheetsFor(T, plan);
       const r = await Draw.paint(o, call, d.ctrl.signal);
       const k = 'p' + now().toString(36);
       const res = await call('/api/img?w=' + T.id + '&k=' + k, { method: 'PUT', headers: { 'content-type': r.blob.type }, body: r.blob });
