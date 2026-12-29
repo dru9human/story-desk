@@ -59,7 +59,45 @@ details.more > textarea, details.more > .line, details.more > .row, details.more
 details.more > .field { margin-top: 8px; }
 #dMore > details.more { margin-top: 8px; background: rgba(4, 16, 32, .5); }
 #dMore > .sidefoot { padding-top: 12px; }
-.wide { width: 100%; margin-top: 8px; }
+input.wide { width: 100%; margin-top: 8px; }
+
+/* 등장인물 카드 */
+#castList { display: flex; flex-direction: column; gap: 8px; }
+.ccard { display: flex; gap: 9px; padding: 9px; border: 1px solid #23507a; border-radius: 12px; background: rgba(4, 16, 32, .5); }
+.ccard .sheet { flex: none; width: 72px; height: 96px; padding: 0; border: 1px dashed #4f8fc9; border-radius: 10px; background: rgba(111, 183, 240, .08); color: #cfe6fa; font-size: 20px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.ccard .sheet:hover { border-color: #ffd98a; }
+.ccard .sheet small { font-size: 12px; font-weight: 700; }
+.ccard .sheet img { width: 100%; height: 100%; object-fit: cover; }
+.ccard .cf { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.ccard .cn { display: flex; gap: 6px; }
+.ccard .cname { flex: 1; min-width: 0; font-weight: 800; padding: 6px 9px; }
+.ccard .cx { flex: none; width: 32px; border: 0; border-radius: 8px; background: transparent; color: #8fb0cc; font-size: 15px; }
+.ccard .cx:hover { color: #ff9a9a; background: rgba(255, 255, 255, .06); }
+.ccard textarea { resize: none; overflow-y: auto; padding: 6px 9px; font-size: 14px; min-height: 0 !important; }
+.ccard .cl { font-size: 12px !important; font-weight: 700; color: #8fb0cc !important; margin: 1px 0 -2px !important; }
+.ccard .cprompt { font-size: 12.5px; line-height: 1.45; color: #ffe2b0; }
+#castTools { margin-top: 8px; }
+.nosheet { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; text-align: center; min-height: 180px; padding: 20px; border: 1px dashed #2f5f8c; border-radius: 12px; color: #ffd98a; font-weight: 700; }
+.nosheet small { color: #a9cbe8; font-weight: 500; max-width: 420px; }
+.sheetbox h2, .wbox h2 { margin: 0; font-size: 19px; color: #ffe38a; }
+.sheetbox .chk { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 14px; }
+.sheetbox .chk small { color: #8fb0cc; }
+
+/* 글쓰기 설정 */
+.mbox.set { width: min(620px, 96vw); }
+.wbox { display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.wbox h2 small { font-size: 13px; font-weight: 500; color: #a9cbe8; margin-left: 6px; }
+.feels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.feel { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 10px 12px; border: 1px solid #2f5f8c; border-radius: 12px; background: rgba(4, 16, 32, .5); color: #e8f4ff; }
+.feel b { font-size: 15px; }
+.feel small { font-size: 12.5px; color: #a9cbe8; line-height: 1.4; }
+.feel.on { border-color: #f0a632; background: rgba(240, 166, 50, .16); box-shadow: 0 0 0 1px #f0a632 inset; }
+.feel.on b { color: #ffd98a; }
+.wbox .line { font-size: 14px; font-weight: 800; color: #9fe0ff; white-space: nowrap; }
+.wbox .seg button { padding: 8px 0; font-size: 14px; }
+.wbox > label { font-weight: 800; color: #9fe0ff; font-size: 14px; margin-bottom: -6px; }
+.wbox > label small { color: #8fb0cc; font-weight: 500; }
+.wbox .mbtns { margin-top: 0; }
 
 /* 원고 */
 #desk { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -119,6 +157,10 @@ body.starting #composer, body.starting #deskHead, body.starting #side > .field.b
 .crow { display: flex; gap: 8px; align-items: flex-end; max-width: 980px; margin: 0 auto; }
 #input { flex: 1; resize: none; max-height: 160px; min-height: 42px; font-size: 15px; }
 #bGo { white-space: nowrap; padding: 10px 14px; }
+.autobox { display: flex; flex: none; border: 1px solid #4f8fc9; border-radius: 10px; overflow: hidden; }
+.autobox .btn { border: 0; border-radius: 0; padding: 10px 12px; white-space: nowrap; margin: 0; }
+.autobox select { border: 0; border-left: 1px solid #4f8fc9; border-radius: 0; padding: 0 6px; background: rgba(4, 14, 28, .72); }
+body.busy .autobox select { opacity: .5; }
 .cbtns { display: flex; gap: 6px; justify-content: center; margin-top: 7px; flex-wrap: wrap; }
 
 #sideBg { display: none; }
@@ -145,6 +187,19 @@ body.starting #composer, body.starting #deskHead, body.starting #side > .field.b
   .irow .btn { flex: 1; padding: 11px; font-size: 16px; }
   .cbtns .btn { flex: 1; padding: 8px 6px; white-space: nowrap; }
   #composer { padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); }
-  #bGo .lbl { display: none; }
+  #bGo .lbl, #bAuto .lbl { display: none; }
+  .brand { display: none; }
+  #top { gap: 7px; padding: 8px 9px; }
+  .tb { padding: 6px 9px; }
+  .tools { gap: 5px; }
+  #input { min-width: 0; }
+  .crow { gap: 6px; }
+  .autobox .btn { padding: 10px 11px; font-size: 16px; }
+  .autobox select { padding: 0 2px; font-size: 14px; }
+  .ccard .cx { width: 38px; }
+  .ccard textarea, .ccard input, .wbox textarea { font-size: 16px; }
+  .ccard .cprompt { font-size: 14px; }
+  .wbox .line { flex-wrap: wrap; }
+  .wbox .line .seg { flex: 1 1 100%; }
   #bGo { padding: 10px 16px; font-size: 17px; }
 }

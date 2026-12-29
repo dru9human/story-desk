@@ -1,6 +1,7 @@
 /* 소설 책상 — 장면 그리기 (노벨AI V4.5)
    글 AI가 마지막 장면을 영어 태그로 바꿔 주면(app.js), 여기서 노벨AI에 그려 달라고 하고 가벼운 그림으로 줄인다.
-   요청 형식은 아비스(abyss/world.js)와 같고, 참조 그림은 안 쓴다 (오푸스 구독이면 이 크기는 무료). */
+   요청 형식은 아비스(abyss/world.js)와 같다. 오푸스 구독이면 이 크기는 무료이고, 레퍼런스 시트를 같이 보내면 한 장에 5 Anlas.
+   시트는 한 그림에 한 장만 보낸다: 여러 장이면 노벨AI가 얼굴을 섞는다. */
 (function (root) {
   'use strict';
   const MODEL = 'nai-diffusion-4-5-full', SCALE = 5;
@@ -32,9 +33,16 @@
     return { base: join(plan.furry ? 'fur dataset' : '', tags(plan.scene) || 'scenery', tags(style)), neg: tags(plan.avoid), chars, w, h };
   }
 
+  // 레퍼런스 시트: 한 사람을 앞·옆·뒤로 (만화 생성기의 기본 시트와 같은 모양)
+  const SHEET = 'character sheet, reference sheet, solo, multiple views, front view, from side, from behind, full body, standing, simple background, white background';
+  const FURRY = /\b(anthro|furry|kemono|feral)\b/i;
+  function sheet(look, style) {
+    return { base: join(FURRY.test(look) ? 'fur dataset' : '', SHEET, tags(style)), neg: '', chars: [{ caption: person({ look }), x: 0.5 }], w: LAND[0], h: LAND[1], sheet: true };
+  }
+
   let variant = 'modern'; // 새 형식이 거절되면 예전 형식으로
   function body(o) {
-    const modern = variant !== 'compat', base = join(o.base, GOOD), negative = join(BAD, NEVER, ONE_PICTURE, o.neg);
+    const modern = variant !== 'compat', base = join(o.base, GOOD), negative = o.sheet ? join(BAD.replace('multiple views, ', ''), NEVER, 'text, watermark, signature') : join(BAD, NEVER, ONE_PICTURE, o.neg);
     const cs = o.chars.map((c) => ({ caption: c.caption, uc: '', center: { x: o.chars.length > 1 ? c.x : 0.5, y: 0.5 } }));
     const coords = cs.length > 1;
     const parameters = {
@@ -48,6 +56,11 @@
       v4_prompt: { caption: { base_caption: base, char_captions: cs.map((x) => ({ char_caption: x.caption, centers: [x.center] })) }, use_coords: coords, use_order: true },
       v4_negative_prompt: { caption: { base_caption: negative, char_captions: cs.map((x) => ({ char_caption: x.uc, centers: [x.center] })) }, legacy_uc: false },
       negative_prompt: negative,
+      ...(o.ref ? {
+        director_reference_images: [o.ref.b64],
+        director_reference_descriptions: [{ caption: { base_caption: o.ref.type, char_captions: [] }, legacy_uc: false }],
+        director_reference_information_extracted: [1], director_reference_strength_values: [1], director_reference_secondary_strength_values: [0],
+      } : {}),
     };
     return { input: base, model: MODEL, action: 'generate', parameters, ...(modern ? { use_new_shared_trial: true } : {}) };
   }
@@ -95,21 +108,45 @@
     }
   }
 
-  /* 저장하기 좋게 줄이기 (사파리는 webp를 못 만들어서 jpg로) */
-  async function shrink(blob) {
-    const im = await createImageBitmap(blob), c = document.createElement('canvas');
-    c.width = im.width; c.height = im.height;
-    c.getContext('2d').drawImage(im, 0, 0);
+  /* 저장하기 좋게 줄이기 (사파리는 webp를 못 만들어서 jpg로). 투명한 곳은 흰색으로 */
+  const KEEP = 1_700_000; // 서버가 받는 그림 크기 (1.8MB) 안쪽
+  async function shrink(blob, max) {
+    const im = await createImageBitmap(blob), k = Math.min(1, (max || 4096) / Math.max(im.width, im.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(im, 0, 0, c.width, c.height);
     if (im.close) im.close();
     const to = (type, q) => new Promise((ok) => c.toBlob(ok, type, q));
-    let b = await to('image/webp', 0.88);
-    if (!b || b.type !== 'image/webp') b = await to('image/jpeg', 0.88);
+    let b = null;
+    for (const q of [0.88, 0.75, 0.55]) {
+      b = await to('image/webp', q);
+      if (!b || b.type !== 'image/webp') b = await to('image/jpeg', q);
+      if (b && b.size < KEEP) break;
+    }
     if (!b) throw new Error('그림을 저장 형식으로 바꾸지 못했어.');
     return { blob: b, w: c.width, h: c.height };
   }
+  /* 시트를 노벨AI V4.5가 받는 크기로 맞춰서 (남는 곳은 검게, 노벨AI 화면과 같게) base64로 */
+  let last = { key: '', b64: '' };
+  async function refB64(src, key) {
+    if (key && last.key === key) return last.b64;
+    const im = new Image();
+    im.src = src;
+    await im.decode();
+    const r = im.width / im.height, c = document.createElement('canvas');
+    [c.width, c.height] = r < 0.8 ? [1024, 1536] : r > 1.25 ? [1536, 1024] : [1472, 1472];
+    const k = Math.min(c.width / im.width, c.height / im.height), w = im.width * k, h = im.height * k, g = c.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(im, (c.width - w) / 2, (c.height - h) / 2, w, h);
+    const b64 = c.toDataURL('image/png').split(',')[1];
+    last = { key: key || '', b64 };
+    return b64;
+  }
 
   root.Draw = {
-    compose,
+    compose, sheet, shrink, refB64,
     async paint(o, call, signal) {
       let raw;
       try { raw = await post(body(o), call, signal); }

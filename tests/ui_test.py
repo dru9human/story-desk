@@ -1,5 +1,5 @@
 """소설 책상 화면 시험 (가짜 AI로. 진짜 키도 돈도 안 쓴다)
-   python3 tests/ui_test.py [그림 저장 폴더] [--start --edit --fuzz --picture --trouble --memory --phone 중에 골라서]
+   python3 tests/ui_test.py [그림 저장 폴더] [--start --edit --fuzz --picture --cast --write --auto --trouble --memory --phone 중에 골라서]
    가짜 AI(tests/mock-ai.mjs)와 사이트(wrangler dev)를 빈 저장소로 알아서 켜고 끈다."""
 import json, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -64,7 +64,7 @@ class Desk:
         p = self.p
         p.click("#bNew")
         p.wait_for_selector("#start:not([hidden])")
-        p.fill("#sSetting", setting); p.fill("#sChars", chars); p.fill("#sStart", start)
+        p.fill("#sSetting", setting); p.fill("#castText", chars); p.fill("#sStart", start)
 
     def say(self, t=""):
         self.p.fill("#input", t)
@@ -88,7 +88,7 @@ def run_start(br):
     mock("slow=12")
     d = Desk(br).enter(); p = d.p
     p.click("#bNew")
-    ok("새 이야기에는 세 칸만 보인다", p.is_visible("#sSetting") and p.is_visible("#sChars") and p.is_visible("#sStart") and not p.is_visible("#composer") and not p.is_visible("#side"))
+    ok("새 이야기에는 세 칸만 보인다", p.is_visible("#sSetting") and p.is_visible("#castText") and p.is_visible("#sStart") and not p.is_visible("#composer") and not p.is_visible("#side"))
     ok("새 이야기는 딥시크로 시작", d.s("S => S.ai.provider") == "deepseek")
     d.shot("1-start-pc")
     p.click("#bStart")
@@ -98,18 +98,19 @@ def run_start(br):
     d.wait("document.querySelector('#sSetting').value.length > 10")
     ok("✨ 채우기는 쓰는 대로 칸에 보인다", p.evaluate("window.__sd.busy") and p.input_value("#sStart") == "", p.input_value("#sStart"))
     d.idle()
-    ok("세 칸이 다 찼다", "항구 도시" in p.input_value("#sSetting") and "잊힌다" in p.input_value("#sSetting") and "마루: 41세" in p.input_value("#sChars") and p.input_value("#sStart").startswith("마지막 상자"))
-    ok("다른 칸 글이 섞이지 않는다", "[" not in p.input_value("#sSetting") + p.input_value("#sChars") + p.input_value("#sStart"))
+    ok("세 칸이 다 찼다", "항구 도시" in p.input_value("#sSetting") and "잊힌다" in p.input_value("#sSetting") and "마루: 41세" in d.s("S => S.chars") and p.input_value("#sStart").startswith("마지막 상자"))
+    ok("등장인물은 인물마다 카드로 나뉜다", [c.input_value() for c in p.locator(".ccard .cname").all()] == ["서진", "마루"] and p.input_value(".ccard:nth-child(2) .cdesc").startswith("41세") and not p.is_visible("#castText"))
+    ok("다른 칸 글이 섞이지 않는다", "[" not in p.input_value("#sSetting") + d.s("S => S.chars") + p.input_value("#sStart"))
     ok("제목도 붙는다", d.s("S => S.title") == "유령 택배", d.s("S => S.title"))
     ok("✨는 딥시크가 쓴다", len(chats("ds")) == 1 and not chats("xai") and "유령에게 온" in chats("ds")[0]["body"]["messages"][1]["content"])
     d.shot("2-filled-pc")
     # 직접 고친 칸은 다시 눌러도 그대로
-    p.fill("#sChars", "내가 적은 사람: 30세.")
+    p.click("#bCastText"); p.fill("#castText", "내가 적은 사람: 30세.")
     mock("ds=402&xai=noeffort")
     p.click("#bFill"); d.wait("window.__sd.busy"); d.idle()
     ok("딥시크가 안 되면 그록이 대신 채운다", len(chats("ds")) == 1 and len(chats("xai")) == 2)
     ok("그록이 생각 길이 설정을 못 받으면 빼고 다시 부탁한다", ["reasoning_effort" in c["body"] for c in chats("xai")] == [True, False])
-    ok("직접 적은 칸은 ✨가 안 바꾼다", p.input_value("#sChars") == "내가 적은 사람: 30세." and "이미 정해 둔 것" in chats("xai")[-1]["body"]["messages"][1]["content"])
+    ok("직접 적은 칸은 ✨가 안 바꾼다", d.s("S => S.chars") == "내가 적은 사람: 30세." and "이미 정해 둔 것" in chats("xai")[-1]["body"]["messages"][1]["content"])
     mock("ds=ok&xai=ok")
     p.click("#bStart")
     d.wait("document.querySelector('#newPart') && document.querySelector('#newPart').innerText.length > 12")
@@ -304,6 +305,174 @@ def run_picture(br):
     d.cx.close()
 
 
+CAST = "## 등장인물\n\n**1. 서진 (28세)**\n- 직업: 신입 배달원\n- 말투: \"가, 갈게요.\"\n\n**2. 마루 (41세)**\n- 직업: 선배 배달원\n- 서진과의 관계: 사수"
+paste = lambda p, t: p.evaluate("t => { const e = document.querySelector('#castText'); e.focus(); e.value = t; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('paste')); }", t)
+images = lambda: [e["body"] for e in mock() if e["kind"] == "img/ai/generate-image"]
+
+
+def png(w=600, h=900, rgb=(200, 80, 40)):
+    import struct, zlib
+    raw = b"".join(b"\0" + bytes(rgb) * w for _ in range(h))
+    ch = lambda t, x: struct.pack(">I", len(x)) + t + x + struct.pack(">I", zlib.crc32(t + x))
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+
+
+def run_cast(br):
+    """등장인물 카드 · 메인 프롬프트 · 레퍼런스 시트"""
+    mock("slow=2")
+    d = Desk(br).enter(); p = d.p
+    p.click("#bNew"); p.fill("#sSetting", "비 오는 항구 도시.")
+    paste(p, CAST)
+    p.wait_for_selector(".ccard")
+    ok("붙여 넣으면 인물마다 카드로 나뉜다", [c.input_value() for c in p.locator(".cname").all()] == ["서진", "마루"] and "사수" in p.input_value(".ccard:nth-child(2) .cdesc"), d.s("S => S.chars"))
+    d.shot("14-cards-start-pc")
+    p.click("#bCastText")
+    ok("글로도 볼 수 있다", p.is_visible("#castText") and "서진:" in p.input_value("#castText") and "마루:" in p.input_value("#castText"))
+    p.click("#bCastText")
+    ok("다시 카드로", p.locator(".ccard").count() == 2)
+    p.fill(".ccard:nth-child(1) .cdesc", "28세, 신입 배달원. 고양이를 무서워한다.")
+    p.click("#bCastAdd"); p.keyboard.type("사장"); p.fill(".ccard:nth-child(3) .cdesc", "55세, 말이 많다.")
+    p.click("#bStart"); d.wait("window.__sd.busy"); d.idle()
+    u = chats("ds")[-1]["body"]["messages"][1]["content"]
+    ok("카드에 적은 대로 AI가 읽는다", "서진: 28세, 신입 배달원. 고양이를 무서워한다." in u and "사장: 55세, 말이 많다." in u)
+    ok("시작하면 카드가 옆 칸으로 간다", p.locator("#side .ccard").count() == 3 and p.is_visible("#side .ccard"))
+    # 메인 프롬프트: 직접 적은 건 그대로, 빈 건 AI가 채운다
+    p.fill(".ccard:nth-child(2) .cprompt", "boy, adult, silver hair, eyepatch, long raincoat")
+    p.click("#bDraw"); p.wait_for_selector("figure[data-k] img[src^=blob]", timeout=20000); d.wait("!window.__sd.drawing")
+    caps = [c["prompt"] for c in images()[-1]["parameters"]["characterPrompts"]]
+    ok("그림에 메인 프롬프트가 그대로 들어간다", any("silver hair, eyepatch" in c for c in caps) and not any("beard" in c for c in caps), caps)
+    ok("비어 있던 메인 프롬프트는 AI가 채워 둔다", "black hair" in p.input_value(".ccard:nth-child(1) .cprompt") and d.s("S => S.cast[0].pa").startswith("28세"))
+    ok("시트가 없으면 참조 없이 그린다", "director_reference_images" not in images()[-1]["parameters"])
+    # 시트 올리기
+    p.click(".ccard:nth-child(2) .sheet"); p.wait_for_selector(".sheetbox .nosheet")
+    d.shot("15-sheet-empty-pc")
+    p.set_input_files("#shFile", {"name": "maru.png", "mimeType": "image/png", "buffer": png()})
+    p.wait_for_selector(".sheetbox img[src^=blob]")
+    d.shot("16-sheet-pc")
+    ok("올린 시트가 카드에 보인다", d.s("S => S.cast[1].ref.w") == 600 and p.locator(".ccard:nth-child(2) .sheet img[src^=blob]").count() == 1)
+    p.click(".sheetbox [data-a=x]")
+    p.click("#bDraw"); d.wait("window.__sd.S.pics.length === 2 && !window.__sd.drawing")
+    pr = images()[-1]["parameters"]
+    ok("시트가 있으면 보고 그린다", len(pr["director_reference_images"]) == 1 and len(pr["director_reference_images"][0]) > 1000 and pr["director_reference_descriptions"][0]["caption"]["base_caption"] == "character&style")
+    p.click(".ccard:nth-child(2) .sheet"); p.uncheck("#shOn"); p.click(".sheetbox [data-a=x]")
+    p.click("#bDraw"); d.wait("window.__sd.S.pics.length === 3 && !window.__sd.drawing")
+    ok("끄면 시트 없이 그린다", "director_reference_images" not in images()[-1]["parameters"])
+    # AI로 시트 그리기
+    p.click(".ccard:nth-child(3) .sheet"); p.click(".sheetbox [data-a=draw]")
+    p.wait_for_selector(".sheetbox .nosheet:has-text('그리는 중')")
+    p.wait_for_selector(".sheetbox img[src^=blob]", timeout=20000)
+    b = images()[-1]
+    ok("AI로 시트를 그린다", "character sheet" in b["input"] and "multiple views" not in b["parameters"]["negative_prompt"] and all(x in b["parameters"]["negative_prompt"] for x in ["nsfw", "nude", "child", "loli", "shota"]) and "black hair" in b["parameters"]["characterPrompts"][0]["prompt"])
+    p.click(".sheetbox [data-a=x]")
+    ok("시트를 그리면 메인 프롬프트도 채워진다", "black hair" in p.input_value(".ccard:nth-child(3) .cprompt"))
+    d.shot("17-cards-side-pc")
+    # 설명을 고치면 AI가 채운 프롬프트는 다음에 새로 만든다
+    p.fill(".ccard:nth-child(1) .cdesc", "28세, 이제 머리가 짧다.")
+    p.click("#bDraw"); d.wait("window.__sd.S.pics.length === 4 && !window.__sd.drawing")
+    known = [c for c in chats("ds") if "ONE illustration" in c["body"]["messages"][0]["content"]][-1]["body"]["messages"][1]["content"]
+    ok("설명이 바뀌면 예전 생김새를 안 쓴다", "eyepatch" in known.split("[story")[0] and "black hair" not in known.split("[story")[0].split("[known_looks]")[1].split("사장")[0], known[:600])
+    d.wait("document.querySelector('#saveState').textContent.includes('저장됨')")
+    p.reload(); p.wait_for_selector(".ccard:nth-child(2) .sheet img[src^=blob]", timeout=15000)
+    ok("새로고침해도 카드·프롬프트·시트가 남는다", p.locator(".ccard").count() == 3 and p.input_value(".ccard:nth-child(2) .cprompt").startswith("boy, adult, silver hair") and d.s("S => S.cast[1].ref.on") is False)
+    p.click(".ccard:nth-child(3) .cx"); p.click("#modal [data-a=y]")
+    ok("인물을 뺀다", p.locator(".ccard").count() == 2 and "사장" not in d.s("S => S.chars"))
+    d.wait("document.querySelector('#saveState').textContent.includes('저장됨')")
+    # 카드가 없던 때의 이야기: 열기만 해서는 글을 안 바꾼다
+    old = {"v": 1, "id": "oldcast001", "title": "카드 없던 이야기", "setting": "배경", "chars": "서진, 28세, 신입.\n마루, 41세, 선배.", "story": "첫 문단.", "turns": [], "pics": [], "looks": {"src": "서진, 28세, 신입.\n마루, 41세, 선배.", "map": {"마루": "boy, adult, gray hair"}}, "ai": {"provider": "deepseek"}, "updated": int(time.time() * 1000) + 90000}
+    web.open(urllib.request.Request(SITE + "api/story?id=oldcast001", data=json.dumps(old).encode(), method="PUT", headers={"x-pass": urllib.parse.quote(PASS), "x-title": urllib.parse.quote("카드 없던 이야기"), "x-updated": str(old["updated"])})).read()
+    p.evaluate("localStorage.setItem('sd_last', 'oldcast001')"); p.reload(); p.wait_for_selector(".ccard")
+    ok("예전 이야기도 카드로 보인다", [c.input_value() for c in p.locator(".cname").all()] == ["서진", "마루"] and p.input_value(".ccard:nth-child(2) .cprompt") == "boy, adult, gray hair")
+    ok("열기만 하면 글은 그대로다", d.s("S => S.chars") == old["chars"] and "저장됨" in p.inner_text("#saveState"))
+    ok("오류 없음", not d.errors, d.errors)
+    d.cx.close()
+
+
+def run_write(br):
+    """글쓰기 설정: 모든 이야기에 똑같이"""
+    mock("slow=1")
+    d = Desk(br).enter(); p = d.p
+    last = lambda: chats("ds")[-1]["body"]["messages"]
+    d.new(); p.click("#bStart"); d.wait("window.__sd.busy"); d.idle()
+    u = last()[1]["content"]
+    ok("처음에는 퍼챈스처럼 쓴다", "서술이 중심이야" in u.split("[이번 차례]")[1] and "약 700자, 문단 3~4개" in u and "서술이 중심" not in last()[0]["content"])
+    p.click("#bWrite"); p.wait_for_selector(".wbox")
+    d.shot("18-write-pc")
+    p.click("[data-feel=talk]"); p.click("[data-seg=len] [data-v=short]"); p.click("[data-seg=pov] [data-v=i]"); p.fill("#wWish", "고양이가 자주 나오게")
+    p.click(".wbox [data-a=x]")
+    d.say("간다")
+    u = last()[1]["content"].split("[이번 차례]")[1]
+    ok("바꾼 설정이 다음 글부터 들어간다", all(x in u for x in ["대사가 많은 웹소설", "약 350자", "1인칭", "[글쓰기 바람]", "고양이가 자주"]) and "서술이 중심" not in u, u)
+    d.new("다른 배경.", "사람: 30세."); p.click("#bStart"); d.wait("window.__sd.busy"); d.idle()
+    ok("다른 이야기에도 똑같이 들어간다", "대사가 많은 웹소설" in last()[1]["content"] and "고양이가 자주" in last()[1]["content"])
+    p.wait_for_timeout(900)
+    e = Desk(br).enter()
+    ok("다른 기기에서도 같은 설정이다", e.p.evaluate("window.__sd.W.feel + window.__sd.W.len + window.__sd.W.pov") == "talkshorti")
+    e.p.click("#bWrite"); e.p.click("[data-feel=mine]")
+    ok("본보기 글 칸이 나온다", e.p.is_visible("#wSample"))
+    long_ = "젖은 우산을 접으며 문을 열자 낡은 종이 냄새가 어깨 위로 천천히 내려앉았고, 나는 그 냄새가 마치 오래 기다린 사람의 손처럼 느껴져 한참을 움직이지 못했다. "
+    e.p.fill("#wSample", long_ * 4 + "\n\n" + long_ * 3); e.p.click(".wbox [data-a=x]")
+    e.say("본다")
+    u = last()[1]["content"].split("[이번 차례]")[1]
+    ok("본보기 글을 재서 규칙으로 바꾼다", "젖은 우산을" in u and "꽉 채워 써" in u and "대사는 한 차례에 한두 번만" in u and "비유를 한 차례에 서너 번" in u and "가져오지 마" in u, u[:900])
+    e.p.wait_for_timeout(900)
+    p.reload(); d.wait("window.__sd && window.__sd.S && window.__sd.W.feel === 'mine'")
+    ok("원래 기기로 돌아와도 바뀐 설정이다", "젖은 우산을" in p.evaluate("window.__sd.W.sample"))
+    p.click("#dMore > summary"); p.click("#dStyle > summary"); p.fill("#fStyle", "이 이야기는 웃기게")
+    d.say("웃는다")
+    ok("작가 지시는 이 이야기에만 맨 끝에 붙는다", last()[1]["content"].endswith("이 이야기는 웃기게"))
+    p.click("#bWrite"); p.click("[data-feel=deep]"); p.click("[data-seg=len] [data-v=mid]"); p.click("[data-seg=pov] [data-v='']"); p.fill("#wWish", ""); p.click(".wbox [data-a=x]"); p.wait_for_timeout(900)
+    ok("오류 없음", not d.errors and not e.errors, [d.errors, e.errors])
+    e.cx.close(); d.cx.close()
+
+
+def run_auto(br):
+    """⏩ 계속 쓰기"""
+    mock("slow=4")
+    d = Desk(br).enter(); p = d.p
+    d.new(); p.click("#bStart"); d.wait("window.__sd.busy"); d.idle()
+    t0 = d.s("S => S.turns.length")
+    mock("slow=40")
+    p.fill("#input", "창고 문을 연다"); p.click("#bAuto")
+    d.wait("window.__sd.auto && window.__sd.auto.i === 1")
+    ok("몇 번째인지 보인다", "1 / 5번째" in p.inner_text("#status") and "1/5" in p.inner_text("#bAuto"), p.inner_text("#status"))
+    d.shot("19-auto-pc")
+    d.wait("window.__sd.auto && window.__sd.auto.i === 2 && window.__sd.live && window.__sd.live.shown > 5")
+    top = p.evaluate("document.querySelector('#paper').scrollTop")
+    p.fill("#input", "고양이를 부른다"); p.press("#input", "Enter")
+    ok("쓰는 동안 적은 말은 다음 차례를 기다린다", p.input_value("#input") == "" and "고양이를 부른다" in p.evaluate("window.__sd.auto.next"))
+    d.wait("!window.__sd.busy && !window.__sd.live", ms=40000)
+    s = d.s()
+    ok("정한 횟수만큼 이어 쓴다", len(s["turns"]) == t0 + 5 and s["story"].count("딥시크 ") == t0 + 5, [t0, len(s["turns"])])
+    ok("첫 차례에 적은 말과 중간에 끼어든 말이 들어간다", [t["input"] for t in s["turns"][t0:]] == ["창고 문을 연다", "", "고양이를 부른다", "", ""], [t["input"] for t in s["turns"]])
+    ok("읽던 자리는 그대로다", abs(p.evaluate("document.querySelector('#paper').scrollTop") - top) < 2, [top, p.evaluate("document.querySelector('#paper').scrollTop")])
+    ok("다 쓰면 알려 준다", "5번 다 썼어" in p.inner_text("#status") and "계속 쓰기" in p.inner_text("#bAuto"))
+    ok("말이 없는 차례는 주인공 행동도 AI가 정한다", "주인공이 할 만한 행동과 말도 네가 정해서" in chats("ds")[-1]["body"]["messages"][1]["content"])
+    p.click("#bUndo")
+    ok("한 차례씩 되돌릴 수 있다", len(d.s("S => S.turns")) == t0 + 4)
+    # 횟수 고르기 · 멈추기
+    p.select_option("#fAuto", "20"); mock("slow=16")
+    p.click("#bAuto"); d.wait("window.__sd.auto && window.__sd.auto.i === 2 && document.querySelector('#newPart').innerText.length > 15")
+    before = len(d.s("S => S.turns"))
+    p.click("#bAuto"); d.idle()
+    s = d.s()
+    ok("멈추면 쓰던 데까지 남기고 끝난다", len(s["turns"]) == before + 1 and "멈췄어" in p.inner_text("#status"), [before, len(s["turns"]), p.inner_text("#status")])
+    n = len(chats("ds")); time.sleep(0.6)
+    ok("멈춘 뒤에는 AI를 안 부른다", len(chats("ds")) == n)
+    p.reload(); d.wait("window.__sd && window.__sd.S")
+    ok("고른 횟수를 기억한다", p.input_value("#fAuto") == "20")
+    # 잠깐 끊기면 다시, 돈이 없으면 바로 멈춤
+    p.select_option("#fAuto", "5"); mock("slow=1&ds=flaky")
+    n0 = d.s("S => S.turns.length")
+    p.click("#bAuto"); d.wait("!window.__sd.auto", ms=60000); d.idle()
+    ok("서버가 잠깐 바쁘면 다시 해 본다", d.s("S => S.turns.length") == n0 + 5, [n0, d.s("S => S.turns.length"), p.inner_text("#status")])
+    mock("ds=402")
+    p.click("#bAuto"); d.wait("!window.__sd.auto"); d.idle()
+    ok("돈이 없으면 한 번만 부르고 멈춘다", len(chats("ds")) == 1 and "Top Up" in p.inner_text("#toasts") and d.s("S => S.turns.length") == n0 + 5)
+    mock("ds=ok")
+    ok("오류 없음", not d.errors, d.errors)
+    d.cx.close()
+
+
 def run_trouble(br):
     """멈추기·끊김·돈 없음·예전 이야기"""
     mock("slow=30")
@@ -355,7 +524,7 @@ def run_trouble(br):
     ok("쓰던 이야기를 딥시크로 바꿀지 묻는다", "딥시크가 연결됐어" in p.inner_text("#modal") and "옛 이야기" in p.inner_text("#modal"))
     d.shot("8-ask-pc")
     p.click("#modal [data-a=n]")
-    ok("아니라고 하면 그대로 둔다", d.s("S => S.ai.provider") == "novelai" and d.s("S => S.ai.len") == "long" and d.s("S => S.story") == old["story"])
+    ok("아니라고 하면 그대로 둔다", d.s("S => S.ai.provider") == "novelai" and d.s("S => S.story") == old["story"] and d.s("S => S.chars") == "옛 사람")
     p.reload(); d.wait("window.__sd && window.__sd.S")
     time.sleep(0.4)
     ok("다시 묻지 않는다", not p.is_visible("#modal.on"))
@@ -383,7 +552,7 @@ def run_memory(br):
     s = d.s()
     ok("이야기가 길어지면 앞부분을 줄거리로 접는다", s["sumUpTo"] > 0 and "새벽 전에 배달" in s["summary"], [len(s["story"]), s["sumUpTo"]])
     u = chats("ds")[-1]["body"]["messages"][1]["content"]
-    ok("줄거리와 최근 내용을 같이 보여 준다", "[지난 줄거리]\n- 서진이" in u and "앞부분은 지난 줄거리에" in u and len(u) < 7000, len(u))
+    ok("줄거리와 최근 내용을 같이 보여 준다", "[지난 줄거리]\n- 서진이" in u and "앞부분은 지난 줄거리에" in u and len(u) < 7600, len(u))
     ok("접은 자리가 화면에 표시된다", p.locator(".summark").count() == 1)
     d.caret("번째 장면이다."); p.keyboard.type(" 앞을 고친다."); p.click("#bEdit")
     s2 = d.s()
@@ -414,7 +583,14 @@ def run_phone(br):
     p.wait_for_timeout(300)
     d.shot("12-picture-phone")
     p.tap("#bSide"); p.wait_for_timeout(350); d.shot("13-side-phone")
-    ok("옆 칸에 배경·등장인물이 보인다", p.is_visible("#fSetting") and "항구" in p.input_value("#fSetting"))
+    ok("옆 칸에 배경·등장인물이 보인다", p.is_visible("#fSetting") and "항구" in p.input_value("#fSetting") and p.locator("#side .ccard").count() == 2)
+    p.locator("#side .ccard").nth(1).scroll_into_view_if_needed(); d.shot("20-cards-phone")
+    p.mouse.click(385, 400); p.wait_for_timeout(300)
+    p.tap("#bWrite"); p.wait_for_selector(".wbox"); d.shot("21-write-phone")
+    ok("폰에서도 글쓰기 설정이 화면 안에 들어온다", p.evaluate("(() => { const r = document.querySelector('.mbox').getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && [...document.querySelectorAll('.wbox button')].every(b => b.getBoundingClientRect().right <= 390); })()"))
+    p.tap(".wbox [data-a=x]")
+    ok("입력줄과 머리줄이 화면 안에 들어온다", p.evaluate("[...document.querySelectorAll('.crow > *, #top > *, #top .tools button')].filter(b => b.offsetWidth).every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= 390; }) && document.querySelector('#input').offsetWidth > 130"), p.evaluate("[document.querySelector('#input').offsetWidth, document.querySelector('#selStory').offsetWidth]"))
+    p.tap("#bAuto"); d.wait("window.__sd.auto && window.__sd.auto.i === 2"); d.shot("22-auto-phone"); p.tap("#bStop"); d.idle()
     ok("오류 없음", not d.errors, d.errors)
     d.cx.close()
 
@@ -441,7 +617,7 @@ if __name__ == "__main__":
         with sync_playwright() as pw:
             br = pw.chromium.launch(args=["--no-proxy-server"])
             only = [a[2:] for a in sys.argv if a.startswith("--")]
-            for f in (run_start, run_edit, run_fuzz, run_picture, run_trouble, run_memory, run_phone):
+            for f in (run_start, run_edit, run_fuzz, run_picture, run_cast, run_write, run_auto, run_trouble, run_memory, run_phone):
                 if only and f.__name__[4:] not in only:
                     continue
                 print("—", f.__doc__)

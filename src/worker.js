@@ -3,17 +3,18 @@
    - AI 키는 클라우드플레어 비밀값에만 있고, 브라우저로는 절대 나가지 않는다.
    - 글 AI: 딥시크·노벨AI·제미나이·그록 중 키가 있는 것만 켜진다. stream을 부탁하면 쓰는 대로 흘려보낸다.
    - 암호 문장(PASSPHRASE)이 맞아야 AI를 부르거나 이야기를 읽고 쓸 수 있다.
-   - 이야기와 잠금·호출 횟수 기록은 Durable Object(Store) 하나에 저장한다.
+   - 이야기, 글쓰기 설정, 잠금·호출 횟수 기록은 Durable Object(Store) 하나에 저장한다.
    - 게임 그림: /api/nai/* 는 노벨AI 그림 서버로 그대로 넘기고(키는 여기서만 붙임), /api/img 는 만든 그림을 보관한다. */
 import { DurableObject } from "cloudflare:workers";
 
 const FAIL_MAX = 8; // 이만큼 틀리면
 const FAIL_WINDOW = 15 * 60e3; // (15분 안에)
 const LOCK_MS = 30 * 60e3; // 30분 잠금
-const CHAT_10MIN = 60; // AI 호출: 10분에 60번
-const CHAT_DAY = 1500; // 하루 1500번
+const CHAT_10MIN = 150; // AI 호출: 10분에 150번 (계속 쓰기로 쉬지 않고 써도 걸리지 않게)
+const CHAT_DAY = 2500; // 하루 2500번
 const VIS_10MIN = 150; // 그림을 보여 주는 AI 호출(표정 살펴보기·검수): 대화와 따로 셈
 const VIS_DAY = 2500;
+const PREFS_MAX = 20_000; // 글쓰기 설정 최대 글자 수
 const BODY_MAX = 900_000; // AI에 보내는 요청 최대 글자 수
 const STORY_MAX = 3_000_000; // 이야기 하나 최대 글자 수
 const STORIES_MAX = 300; // 이야기 최대 개수
@@ -186,6 +187,21 @@ async function api(req, env, url) {
 
   if (path === "/api/stories" && method === "GET") return json(await store.list(kindOf(url)));
 
+  // 모든 이야기에 똑같이 쓰는 글쓰기 설정 (폰과 컴퓨터가 같이 쓴다)
+  if (path === "/api/prefs") {
+    if (method === "GET") return json(await store.prefs());
+    if (method !== "PUT") return fail(405, "글쓰기 설정은 GET·PUT으로만 다뤄.");
+    const text = await req.text();
+    if (text.length > PREFS_MAX) return fail(413, "글쓰기 설정이 너무 길어. 본보기 글을 줄여 줘.");
+    let v = null;
+    try {
+      v = JSON.parse(text);
+    } catch {}
+    if (!v || typeof v !== "object" || Array.isArray(v)) return fail(400, "요청 형식이 이상해.");
+    await store.setPrefs(v);
+    return json({ ok: true });
+  }
+
   if (path === "/api/story") {
     const id = url.searchParams.get("id") || "";
     if (!/^[a-z0-9]{6,32}$/.test(id)) return fail(400, "이야기 번호가 이상해.");
@@ -298,6 +314,12 @@ export class Store extends DurableObject {
     r.day++;
     await this.ctx.storage.put(key, r);
     return { ok: true };
+  }
+  async prefs() {
+    return (await this.ctx.storage.get("prefs")) || {};
+  }
+  async setPrefs(v) {
+    await this.ctx.storage.put("prefs", v);
   }
   async list(kind = "story") {
     const m = await this.ctx.storage.list({ prefix: "meta:" });
